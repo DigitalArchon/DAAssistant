@@ -458,7 +458,7 @@ class PrivacyModeImageQueries(ImageQueryCase):
         self.app.client = self.client
         self._problems = app_module.privacy_module.problems
         # The E2EE client need not be installed for the routing to be right.
-        app_module.privacy_module.problems = lambda _config: []
+        app_module.privacy_module.problems = lambda _config, wait=True: []
 
     def tearDown(self):
         app_module.privacy_module.problems = self._problems

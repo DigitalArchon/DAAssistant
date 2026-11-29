@@ -352,7 +352,7 @@ class SpectacleFlagProbing(unittest.TestCase):
     def test_plasma_6_options_produce_long_flags(self):
         help_text = ("-b, --background\n-n, --nonotify\n-r, --region\n"
                      "-f, --fullscreen\n-o, --output <fileName>")
-        with mock.patch.object(cli.subprocess, "run",
+        with mock.patch.object(cli.procs, "run",
                                return_value=subprocess.CompletedProcess(
                                    [], 0, stdout=help_text, stderr="")):
             args = cli._spectacle_args("/tmp/x.png", region=True)

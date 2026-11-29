@@ -33,7 +33,7 @@ import time
 from gi.repository import GLib
 from PIL import Image
 
-from .. import hostenv, session
+from .. import hostenv, procs, session
 from . import traces
 from .base import CaptureError, ScreenshotBackend
 
@@ -127,14 +127,32 @@ def _discard(path):
     traces.forget_recent(path)
 
 
+# The tools running now, for a capture let go of to end (CliBackend.let_go).
+_running = set()
+_running_lock = threading.Lock()
+
+
 def _run(cmd, timeout=120):
+    """Run a tool, ended at `timeout` and not waited for after (procs.run); one running
+    is ended at once by a capture let go of (CliBackend.let_go)."""
+    proc = []
+
+    def started(running):
+        proc.append(running)
+        with _running_lock:
+            _running.add(running)
+
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                              env=hostenv.host_env())
+        return procs.run(cmd, capture_output=True, text=True, timeout=timeout,
+                         stdin=subprocess.DEVNULL, env=hostenv.host_env(),
+                         started=started)
     except FileNotFoundError:
         raise CaptureError(f"{cmd[0]} is not installed")
     except subprocess.TimeoutExpired:
         raise CaptureError(f"{cmd[0]} timed out")
+    finally:
+        with _running_lock:
+            _running.difference_update(proc)
 
 
 def _has_flag(help_text, flag):
@@ -165,8 +183,8 @@ def _spectacle_help():
     if key in _spectacle_help_cache:
         return _spectacle_help_cache[key]
     try:
-        result = subprocess.run(["spectacle", "--help"], capture_output=True,
-                                text=True, timeout=10, env=hostenv.host_env())
+        result = procs.run(["spectacle", "--help"], capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL, env=hostenv.host_env())
     except (OSError, subprocess.SubprocessError):
         return ""
     help_text = (result.stdout or "") + (result.stderr or "")
@@ -235,6 +253,18 @@ class CliBackend(ScreenshotBackend):
 
     def is_available(self):
         return self.tool is not None
+
+    @staticmethod
+    def let_go():
+        """End the tool running for a capture let go of (CaptureManager.let_go): its
+        worker then finds it ended, and what it says is not used."""
+        with _running_lock:
+            running = list(_running)
+        for proc in running:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
     def supports_region_selection(self):
         """Not Cinnamon: its ScreenshotArea takes a rectangle given to it, and picks none

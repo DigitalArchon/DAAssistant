@@ -33,6 +33,25 @@ class PortalBackend(ScreenshotBackend):
         self._bus = None
         self._version = None
         self._token = 0
+        self._pending = None            # (bus, request handle, its state), unanswered
+
+    def let_go(self):
+        """Close the request still unanswered, if there is one (Request.Close, its answer
+        not waited for, and never with the process made dumpable for it), and use
+        nothing it answers later: the capture was let go of (CaptureManager.let_go)."""
+        pending, self._pending = getattr(self, "_pending", None), None
+        if pending is None:
+            return
+        bus, handle, state = pending
+        state["gone"] = True
+        if state["sub"] is not None:
+            bus.signal_unsubscribe(state["sub"])
+            state["sub"] = None
+        try:
+            bus.call(PORTAL_BUS, handle, REQUEST_IFACE, "Close", None, None,
+                     Gio.DBusCallFlags.NONE, -1, None, None)
+        except GLib.Error as e:
+            print(f"[capture] the portal's request not closed: {e.message}")
 
     def bus(self):
         if self._bus is None:
@@ -112,12 +131,16 @@ class PortalBackend(ScreenshotBackend):
             return
 
         token, handle = self._next_handle()
-        state = {"sub": None}
+        state = {"sub": None, "gone": False}
 
         def on_response(_conn, _sender, _path, _iface, _signal, params):
             if state["sub"] is not None:
                 bus.signal_unsubscribe(state["sub"])
                 state["sub"] = None
+            if state["gone"]:
+                return                          # let go of: nothing it brings is used
+            if self._pending is not None and self._pending[2] is state:
+                self._pending = None
             code, results = params.unpack()
             if code == 1:
                 on_error("Cancelled")          # user dismissed the picker
@@ -143,6 +166,7 @@ class PortalBackend(ScreenshotBackend):
         state["sub"] = bus.signal_subscribe(
             PORTAL_BUS, REQUEST_IFACE, "Response", handle, None,
             Gio.DBusSignalFlags.NONE, on_response)
+        self._pending = (bus, handle, state)
 
         options = {
             "handle_token": GLib.Variant("s", token),
@@ -163,7 +187,10 @@ class PortalBackend(ScreenshotBackend):
                 if state["sub"] is not None:
                     bus.signal_unsubscribe(state["sub"])
                     state["sub"] = None
-                on_error(f"Screenshot portal call failed: {e.message}")
+                if self._pending is not None and self._pending[2] is state:
+                    self._pending = None
+                if not state["gone"]:
+                    on_error(f"Screenshot portal call failed: {e.message}")
 
         try:
             bus.call(

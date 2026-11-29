@@ -257,7 +257,7 @@ class SpectacleOfItsOwn(unittest.TestCase):
         # these is a Spectacle of its own.
         cli._spectacle_help_cache.clear()
         self.addCleanup(cli._spectacle_help_cache.clear)
-        with mock.patch.object(cli.subprocess, "run",
+        with mock.patch.object(cli.procs, "run",
                                return_value=answered(["spectacle"], stdout=help_text)):
             return cli._spectacle_args("/run/x/capture.png", region=True)
 
@@ -287,7 +287,7 @@ class SpectacleIsAskedOnce(ToolCase):
 
     def test_once_a_run_and_again_for_a_program_updated(self):
         with mock.patch.object(cli.shutil, "which", return_value=self.program), \
-                mock.patch.object(cli.subprocess, "run", side_effect=self.run_help):
+                mock.patch.object(cli.procs, "run", side_effect=self.run_help):
             cli._spectacle_args("/run/x/a.png", region=True)
             second = cli._spectacle_args("/run/x/b.png", region=False)
             self.assertEqual(len(self.runs), 1)
@@ -301,7 +301,7 @@ class SpectacleIsAskedOnce(ToolCase):
 
     def test_not_kept_when_it_cannot_be_told_which_program_it_was(self):
         with mock.patch.object(cli.shutil, "which", return_value=None), \
-                mock.patch.object(cli.subprocess, "run", side_effect=self.run_help):
+                mock.patch.object(cli.procs, "run", side_effect=self.run_help):
             cli._spectacle_args("/run/x/a.png", region=True)
             cli._spectacle_args("/run/x/b.png", region=True)
         self.assertEqual(len(self.runs), 2)
@@ -312,7 +312,7 @@ class SpectacleIsAskedOnce(ToolCase):
             raise subprocess.TimeoutExpired(cmd, 10)
 
         with mock.patch.object(cli.shutil, "which", return_value=self.program), \
-                mock.patch.object(cli.subprocess, "run", side_effect=silent):
+                mock.patch.object(cli.procs, "run", side_effect=silent):
             self.assertEqual(cli._spectacle_args("/run/x/a.png", region=True)[1], "-b")
             cli._spectacle_args("/run/x/b.png", region=True)
         self.assertEqual(len(self.runs), 2)
@@ -542,6 +542,76 @@ class OneCaptureAtATime(unittest.TestCase):
         with mock.patch.object(capture.time, "monotonic", return_value=later):
             self.assertFalse(manager.busy())
 
+    def test_pressed_again_a_picker_that_never_answered_is_let_go_of(self):
+        """A portal that never answered held every capture back for STALE_AFTER, with
+        nothing to end it: pressed again a moment on, the capture is let go of."""
+        pending = []
+        manager = self.manager([("picker", lambda done, failed: pending.append(done))])
+        manager.portal, manager.cli = mock.Mock(), mock.Mock()
+        pictures = []
+        manager.select_region(pictures.append, lambda why: None)
+        self.assertFalse(manager.let_go_if_stuck(), "the same press twice")
+        self.assertTrue(manager.busy())
+        later = time.monotonic() + manager.AGAIN_AFTER + 0.1
+        with mock.patch.object(capture.time, "monotonic", return_value=later):
+            self.assertTrue(manager.let_go_if_stuck())
+        self.assertFalse(manager.busy())
+        manager.portal.let_go.assert_called_once()
+        manager.cli.let_go.assert_called_once()
+        pending[0]("a picture that came after all")
+        self.assertEqual(pictures, [], "nothing it brings later is used")
+
+    def test_the_portals_request_is_closed_and_its_late_answer_not_used(self):
+        from gi.repository import GLib
+
+        from assistant.capture.portal import PortalBackend
+
+        class Bus:
+            def __init__(self):
+                self.calls, self.handlers = [], []
+
+            def get_unique_name(self):
+                return ":1.7"
+
+            def signal_subscribe(self, *args):
+                self.handlers.append(args[-1])
+                return 1
+
+            def signal_unsubscribe(self, _sub):
+                pass
+
+            def call(self, *args):
+                self.calls.append((args[1], args[3], args[-1]))
+
+        backend = PortalBackend()
+        backend._bus = bus = Bus()
+        said = []
+        with mock.patch.object(PortalBackend, "supports_interactive", return_value=True):
+            backend._screenshot(True, said.append, said.append)
+        handle = bus.calls[0][0]
+        backend.let_go()
+        path, method, answered = bus.calls[-1]
+        self.assertEqual((method, answered), ("Close", None), "not waited for")
+        self.assertTrue(path.startswith("/org/freedesktop/portal/desktop/request/1_7/"))
+        self.assertNotEqual(path, handle)
+        bus.handlers[0](None, None, None, None, None,
+                        GLib.Variant("(ua{sv})", (0, {"uri": GLib.Variant("s", "x")})))
+        self.assertEqual(said, [])
+
+    def test_a_tool_still_running_is_ended(self):
+        import threading
+        ended = []
+        worker = threading.Thread(
+            target=lambda: ended.append(cli._run(["sleep", "30"], timeout=60)))
+        worker.start()
+        deadline = time.monotonic() + 5
+        while not cli._running and time.monotonic() < deadline:
+            time.sleep(0.01)
+        cli.CliBackend.let_go()
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertNotEqual(ended[0].returncode, 0)
+
     def test_a_crop_window_of_ours_is_brought_forward(self):
         manager = self.manager(None)
         manager._chain = lambda: [("x11-fullscreen+crop", manager._x11_fullscreen_crop)]
@@ -577,6 +647,7 @@ class OneCaptureAtATime(unittest.TestCase):
         app = Assistant.__new__(Assistant)
         app.capture = mock.Mock()
         app.capture.busy.return_value = True
+        app.capture.let_go_if_stuck.return_value = False
         app._require_api_key = mock.Mock(return_value=False)
         app._start_capture("OCR only", ask_prompt=False, build=lambda p: (p, p))
         app.capture.present.assert_called_once()
@@ -585,6 +656,17 @@ class OneCaptureAtATime(unittest.TestCase):
         # A picture from the clipboard is no capture, and is reviewed all the same.
         app._start_capture("OCR only", ask_prompt=False, build=lambda p: (p, p),
                            image=Image.new("RGB", (4, 4)))
+        app._require_api_key.assert_called_once()
+
+    def test_a_picker_let_go_of_makes_way_for_a_new_capture(self):
+        from assistant.app import Assistant
+        app = Assistant.__new__(Assistant)
+        app.capture = mock.Mock()
+        app.capture.busy.return_value = True
+        app.capture.let_go_if_stuck.return_value = True
+        app._require_api_key = mock.Mock(return_value=False)
+        app._start_capture("OCR only", ask_prompt=False, build=lambda p: (p, p))
+        app.capture.present.assert_not_called()
         app._require_api_key.assert_called_once()
 
 

@@ -552,9 +552,10 @@ class Assistant:
           answer_by_text      the answering model answers a question about the image.
                               See _image_answer.
         """
-        if image is None and self.capture.busy():
+        if image is None and self.capture.busy() and not self.capture.let_go_if_stuck():
             # A shortcut pressed again while the picker is up: the one open is brought
-            # forward, rather than a second picker opened over it.
+            # forward, rather than a second picker opened over it - unless it is the
+            # desktop's, up a while: then it is let go of, and a new one begins.
             self.capture.present()
             return
         if not self._require_api_key():

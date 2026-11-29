@@ -47,6 +47,10 @@ class CaptureManager:
     # than the CLI tools are given (cli._run's 300), and only for a picker that is not
     # a window of ours - the portal's, slurp - which nothing else would ever end.
     STALE_AFTER = 330
+    # How long after a capture began the shortcut pressed again lets it go, where it
+    # has no window of ours to bring forward (let_go_if_stuck); sooner, it is the same
+    # press twice.
+    AGAIN_AFTER = 2.0
 
     _started = None                         # time.monotonic() of the capture under way
     _window = None                          # its selection window, when it is ours
@@ -65,7 +69,37 @@ class CaptureManager:
             return False
         if self._window is not None:
             return True
-        return time.monotonic() - self._started < self.STALE_AFTER
+        if time.monotonic() - self._started < self.STALE_AFTER:
+            return True
+        self.let_go()
+        return False
+
+    def let_go_if_stuck(self):
+        """The shortcut pressed again while a capture is under way that has no window of
+        ours to bring forward: the desktop's picker - the portal's, slurp's, Spectacle's
+        - or one that never came up. Once it has been under way AGAIN_AFTER seconds it
+        is let go of (let_go), and True: a new capture may begin. A portal that never
+        answered held every capture back for STALE_AFTER, five and a half minutes, with
+        nothing to end it."""
+        if self._started is None or self._window is not None:
+            return False
+        if time.monotonic() - self._started < self.AGAIN_AFTER:
+            return False
+        self.let_go()
+        return True
+
+    def let_go(self):
+        """End the capture under way, as far as anything of ours can: the portal's request
+        closed, a tool still running ended. Whatever it brings later is not used."""
+        self._run += 1
+        self._started = self._window = None
+        for backend in (getattr(self, "portal", None), getattr(self, "cli", None)):
+            let_go = getattr(backend, "let_go", None)
+            if callable(let_go):
+                try:
+                    let_go()
+                except Exception as e:  # noqa: BLE001 - the next is let go all the same
+                    print(f"[capture] not let go of: {e!r}")
 
     def present(self):
         """Bring the capture under way's own window forward, if it has one. The portal's
@@ -176,12 +210,16 @@ class CaptureManager:
             delivered = []
 
             def done(image):
+                if self._run != run:
+                    return                  # let go of (let_go): not used
                 delivered.append(True)
                 over()
                 self.last_backend = label
                 on_done(image)
 
             def failed(message):
+                if self._run != run:
+                    return
                 if _is_cancel(message):
                     over()
                     on_error(CANCELLED)     # deliberate: do not try the next backend

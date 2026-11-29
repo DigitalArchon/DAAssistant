@@ -393,6 +393,118 @@ class ALateAnswer(unittest.TestCase):
                          "The dictionaries folder did not answer in 10 seconds")
 
 
+class APortalThatStartsAgain(unittest.TestCase):
+    """The shortcuts live in the portal's session. xdg-desktop-portal-gnome restarted,
+    and the session went with it: the shortcuts did nothing for the rest of the run,
+    while the menu and Settings still showed them bound (seen live, Ubuntu 26.04)."""
+
+    class Bus:
+        """A connection that keeps what is subscribed and asked, and answers nothing
+        until told to - never on the main loop's time."""
+
+        def __init__(self):
+            self.subscribed, self.sent, self.pending = {}, [], []
+
+        def get_unique_name(self):
+            return ":1.42"
+
+        def signal_subscribe(self, sender, interface, member, path, arg0, flags, handler):
+            sub = len(self.subscribed) + 1
+            self.subscribed[sub] = (member, arg0, handler)
+            return sub
+
+        def signal_unsubscribe(self, sub):
+            self.subscribed.pop(sub, None)
+
+        def call(self, _dest, path, _interface, method, *args):
+            self.sent.append((method, path))
+            self.pending.append(args[-1])
+
+        def call_sync(self, *_args):
+            raise AssertionError("nothing is waited for on the main loop")
+
+        def call_finish(self, _result):
+            return None
+
+        def answer(self, method):
+            """The portal's answer to the last `method` asked, as GDBus hands it over."""
+            index = max(i for i, (asked, _path) in enumerate(self.sent) if asked == method)
+            self.pending[index](self, None)
+
+        def emit(self, member, arg0, path, params):
+            for name, matched, handler in list(self.subscribed.values()):
+                if name == member and matched in (None, arg0) or (
+                        name == member and matched and arg0.startswith(matched + ".")):
+                    handler(None, None, path, None, member, params)
+
+    def setUp(self):
+        from gi.repository import GLib
+        self.GLib = GLib
+        patches = [mock.patch.object(hotkeys.PortalHotkeys, "AGAIN_AFTER_MS", 20),
+                   mock.patch.object(hotkeys.keybindings, "app_entry")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.bus = self.Bus()
+        self.portal = hotkeys.PortalHotkeys(lambda name: None, {"ocr_only": "<Control>1"})
+        self.portal._create(self.bus)
+        self.portal.session_handle = "/org/freedesktop/portal/desktop/session/1_42/old"
+
+    def owner(self, name, old, new):
+        self.bus.emit("NameOwnerChanged", name, "/org/freedesktop/DBus",
+                      self.GLib.Variant("(sss)", (name, old, new)))
+
+    def asked(self):
+        return [method for method, _path in self.bus.sent]
+
+    def asked_again(self):
+        """Whether the session is asked for again once the portal has answered Register,
+        each step waiting for nothing."""
+        if not support.pump(lambda: "Register" in self.asked(), 5):
+            return False
+        self.assertEqual(self.asked().count("CreateSession"), 1, "not before Register")
+        self.bus.answer("Register")
+        return self.asked().count("CreateSession") == 2
+
+    def test_the_session_is_asked_for_again_when_the_desktops_backend_goes(self):
+        self.assertEqual(self.asked(), ["CreateSession"])
+        self.owner("org.freedesktop.impl.portal.desktop.gnome", ":1.7", "")
+        self.owner("org.freedesktop.impl.portal.desktop.gnome", "", ":1.99")
+        self.assertTrue(self.asked_again())
+        # The old one let go of, the connection registered with the portal anew, then
+        # one new session - one for the whole burst.
+        self.assertEqual(self.asked(), ["CreateSession", "Close", "Register",
+                                        "CreateSession"])
+        self.assertEqual(self.bus.sent[1][1],
+                         "/org/freedesktop/portal/desktop/session/1_42/old")
+        self.assertIsNone(self.portal.session_handle)
+        self.assertFalse(self.portal.answered)
+
+    def test_and_when_the_portal_itself_goes(self):
+        self.owner("org.freedesktop.portal.Desktop", ":1.5", "")
+        self.assertTrue(self.asked_again())
+
+    def test_and_when_the_session_is_said_to_be_closed(self):
+        self.bus.emit("Closed", None, self.portal.session_handle, None)
+        self.assertTrue(self.asked_again())
+
+    def test_a_backend_only_starting_asks_for_nothing_again(self):
+        """At login the portal starts its backends as the session is asked for: the
+        session being made - a dialog the user may be answering - is left alone."""
+        self.owner("org.freedesktop.impl.portal.desktop.gtk", "", ":1.88")
+        self.owner("org.freedesktop.impl.portal.PermissionStore", ":1.3", "")
+        support.pump(lambda: False, 0.3)
+        self.assertEqual(self.asked(), ["CreateSession"])
+
+    def test_once_stopped_nothing_is_asked_again(self):
+        self.bus.flush_sync = self.bus.close = lambda *_a: None
+        self.portal.stop()
+        self.assertEqual(self.bus.subscribed, {}, "nothing left listening")
+        self.owner("org.freedesktop.portal.Desktop", ":1.5", "")
+        support.pump(lambda: False, 0.3)
+        self.assertNotIn("Register", self.asked())
+
+
 
 class TinfoilsClientIsNotImportedOnTheMainLoop(unittest.TestCase):
     """Importing it brings some 1,200 modules with it: the first private request, the

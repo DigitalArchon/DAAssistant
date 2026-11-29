@@ -390,6 +390,11 @@ class PortalHotkeys:
     _sessions = 0
     _stopped = False
     _cancellable = None
+    # How long after the portal - or one of its desktop's backends - has gone or come
+    # back the session is asked for again: a restart is a burst of owner changes, and
+    # the portal starts a backend as it is first asked. See _watch_portal.
+    AGAIN_AFTER_MS = 1500
+    _again_source = None
 
     def __init__(self, dispatch, wanted, on_change=None, labels=None):
         self.dispatch = dispatch
@@ -409,6 +414,7 @@ class PortalHotkeys:
         self.bus = None
         self.session_handle = None
         self._subs = []
+        self._watching = []                 # see _watch_portal
 
     @staticmethod
     def available():
@@ -527,6 +533,7 @@ class PortalHotkeys:
             self._refused("no connection to the portal")
             return
         self.bus = bus
+        self._watch_portal()
         token = self._token()
 
         def created(code, results):
@@ -558,6 +565,79 @@ class PortalHotkeys:
                   "org.freedesktop.portal.GlobalShortcuts", "CreateSession",
                   GLib.Variant("(a{sv})", (options,)), GLib.VariantType("(o)"),
                   failed=refused)
+
+    def _watch_portal(self):
+        """Ask for the session again when the portal no longer holds it.
+
+        The shortcuts live in the portal's session, and the session in the portal - the
+        GlobalShortcuts backend (xdg-desktop-portal-gnome, -kde) and the portal in front
+        of it. Either restarted - updated, crashed, `systemctl --user restart` - took the
+        session with it, and the shortcuts stopped working for the rest of the run, the
+        menu and Settings still showing them bound (seen live: Ubuntu 26.04, after
+        xdg-desktop-portal-gnome had been restarted). So the portal's name, or one of
+        its desktop backends' names, gone or taken over by another process, or the
+        session said to be closed, has the session asked for again (_again):
+        registered anew - a portal that is a new one knows nothing of this connection -
+        created and bound, each answer read when it comes, as at the start. Nothing is
+        waited for on the main loop. A desktop that already holds the shortcuts binds
+        them again without asking."""
+        from gi.repository import Gio
+        if self._watching or self.bus is None:
+            return
+
+        def owner_changed(_c, _s, _p, _i, _sig, params):
+            try:
+                name, old, _new = params.unpack()
+            except ValueError:
+                return
+            # Gone, or replaced: what held the session is no longer there. One that only
+            # starts - the portal starting a backend as the session is first asked for,
+            # at login - took nothing with it, and the session it is helping to make (a
+            # dialog the user may be answering) is not asked for over again.
+            if old and (name == "org.freedesktop.portal.Desktop"
+                        or name.startswith("org.freedesktop.impl.portal.desktop.")):
+                self._again(f"{name} has gone")
+
+        def closed(_c, _s, path, _i, _sig, _params):
+            if self.session_handle and path == self.session_handle:
+                self._again("the session was closed")
+
+        dbus = ("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                "/org/freedesktop/DBus")
+        self._watching = [
+            self.bus.signal_subscribe(*dbus, "org.freedesktop.portal.Desktop",
+                                      Gio.DBusSignalFlags.NONE, owner_changed),
+            self.bus.signal_subscribe(*dbus, "org.freedesktop.impl.portal",
+                                      Gio.DBusSignalFlags.MATCH_ARG0_NAMESPACE,
+                                      owner_changed),
+            self.bus.signal_subscribe("org.freedesktop.portal.Desktop",
+                                      "org.freedesktop.portal.Session", "Closed", None,
+                                      None, Gio.DBusSignalFlags.NONE, closed)]
+
+    def _again(self, why):
+        """The session asked for again AGAIN_AFTER_MS from now, once for a burst."""
+        if self._stopped or self.bus is None or self._again_source is not None:
+            return
+        print(f"[hotkeys] {why}: the shortcuts' session is asked for again")
+        self._again_source = GLib.timeout_add(self.AGAIN_AFTER_MS, self._recreate)
+
+    def _recreate(self):
+        """A timeout callback: let go of the session the portal no longer holds, and ask
+        for a new one (_register, _create), its answers read as they come."""
+        self._again_source = None
+        if self._stopped or self.bus is None:
+            return False
+        for sub in self._subs:
+            self.bus.signal_unsubscribe(sub)
+        self._subs.clear()
+        if self.session_handle:
+            # Told, not asked: a portal that has started again knows nothing of it.
+            self._tell(self.session_handle, "org.freedesktop.portal.Session", "Close",
+                       None)
+            self.session_handle = None
+        self.answered = False
+        self._register(self.bus, self._create)
+        return False
 
     def _ask(self, path, interface, method, parameters, reply_type=None, failed=None):
         """One request of the portal's, not waited for: dumpable until it is answered
@@ -681,13 +761,17 @@ class PortalHotkeys:
 
     def stop(self):
         self._stopped = True
+        if self._again_source is not None:
+            GLib.source_remove(self._again_source)
+            self._again_source = None
         cancellable = getattr(self, "_cancellable", None)
         if cancellable is not None:
             cancellable.cancel()            # a connection or a Register under way
         if self.bus is not None:
-            for sub in self._subs:
+            for sub in self._subs + getattr(self, "_watching", []):
                 self.bus.signal_unsubscribe(sub)
             self._subs.clear()
+            self._watching = []
             if self.session_handle:
                 # Otherwise the compositor keeps the shortcuts bound to a session
                 # nobody is listening to. A Close has no answer to read: told, not

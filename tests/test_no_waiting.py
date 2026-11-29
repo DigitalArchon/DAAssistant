@@ -344,5 +344,38 @@ class AnImportStuckOnTheDvd(unittest.TestCase):
         self.assertIsNone(made.importing)
 
 
+
+class TinfoilsClientIsNotImportedOnTheMainLoop(unittest.TestCase):
+    """Importing it brings some 1,200 modules with it: the first private request, the
+    tray's Privacy Mode and every review dialog asked for it on the main loop."""
+
+    def test_a_session_begun_there_does_not_import_it(self):
+        from assistant import privacy, sealed
+        config = Config(os.path.join(tempfile.mkdtemp(), "c.json"))
+        self.addCleanup(shutil.rmtree, os.path.dirname(config.config_file), True)
+        config.api_key = "k"
+        config.privacy_mode = True
+        config.private_text_model = config.private_premium_model = "private/glm-5-3"
+        with mock.patch.object(sealed, "_known", None), \
+                mock.patch.object(sealed, "available",
+                                  side_effect=AssertionError("imported on the main loop")):
+            session = privacy.PrivacySession.start(config, uses=("text",), wait=False)
+        self.assertIsNotNone(session)
+
+    def test_the_app_begins_its_sessions_so_and_imports_it_beforehand(self):
+        from assistant import app as app_module, sealed
+        assistant = app_module.Assistant.__new__(app_module.Assistant)
+        assistant.config = mock.Mock(privacy_mode=True, private_text_model="private/x",
+                                     private_premium_model="", private_vision_model="")
+        with mock.patch.object(app_module.privacy_module.PrivacySession, "start",
+                               return_value=None) as start:
+            assistant._start_privacy(("text",))
+        self.assertIs(start.call_args.kwargs.get("wait"), False)
+        with mock.patch.object(sealed, "known", return_value=None), \
+                mock.patch.object(sealed, "check") as check:
+            assistant._import_private_client()
+        check.assert_called_once_with()
+
+
 if __name__ == "__main__":
     unittest.main()

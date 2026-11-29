@@ -40,6 +40,9 @@ class Assistant:
         keychain.when_answering(lambda: GLib.idle_add(self._keyring_answered))
         proxy.apply(self.config)
         self.client = LLMClient(self.config)
+        # Tinfoil's client, imported once on a thread of its own: some 1,200 modules,
+        # which the first private request asked for on the main loop.
+        self._import_private_client()
         self.capture = CaptureManager()
         self.dictionaries = Library(self.config)
         self.encyclopedia = Encyclopedia(self.config)
@@ -176,6 +179,21 @@ class Assistant:
     def _startup_notice(self, message):
         self.notify(message, urgency="normal")
         return False
+
+    def _import_private_client(self):
+        """sealed.check() - Tinfoil's client imported off the main loop - where Privacy
+        Mode or a private model needs it, so that the main loop finds it known
+        (sealed.known) and never imports it itself (PrivacySession.start(wait=False))."""
+        needs = any(privacy_module.kind_of(getattr(self.config, key, "") or "")
+                    == privacy_module.E2EE
+                    for key in ("private_text_model", "private_premium_model",
+                                "private_vision_model")) or any(
+            getattr(self.config, provider_key, "") == "tinfoil"
+            for _model_key, provider_key in providers.ROLES.values())
+        if needs or self.config.privacy_mode:
+            from . import sealed
+            if sealed.known() is None:
+                sealed.check()
 
     def _keyring_waiting(self):
         waiting = getattr(self.config.keychain, "waiting", None)
@@ -333,7 +351,7 @@ class Assistant:
             self.notify("Privacy Mode off for new conversations. Open private "
                         "conversations stay private until they are closed." + unsaved)
             return
-        found = privacy_module.problems(self.config)
+        found = privacy_module.problems(self.config, wait=False)
         held = self._make_open_windows_private()
         if found:
             self.notify("Privacy Mode is on, but cannot be used yet: " + " ".join(found)
@@ -367,7 +385,7 @@ class Assistant:
                 continue
             try:
                 session = privacy_module.PrivacySession.start(
-                    self.config, uses=window.privacy_uses())
+                    self.config, uses=window.privacy_uses(), wait=False)
             except privacy_module.PrivacyError as e:
                 window.hold_for_privacy(str(e).removesuffix(" Nothing was sent."))
                 held += 1
@@ -404,7 +422,7 @@ class Assistant:
         operation must not go ahead on the ordinary models instead. `uses` is which of
         the private models the operation needs; see PrivacySession."""
         try:
-            return privacy_module.PrivacySession.start(self.config, uses=uses)
+            return privacy_module.PrivacySession.start(self.config, uses=uses, wait=False)
         except privacy_module.PrivacyError as e:
             self.notify(str(e), urgency="normal")
             return False
@@ -430,7 +448,7 @@ class Assistant:
             if privacy is None and self.config.privacy_mode:
                 try:
                     privacy = route["privacy"] = privacy_module.PrivacySession.start(
-                        self.config, uses=uses())
+                        self.config, uses=uses(), wait=False)
                 except privacy_module.PrivacyError as e:
                     refused = (str(e).removesuffix(" Nothing was sent.")
                                + " Nothing will be sent until you choose models that "

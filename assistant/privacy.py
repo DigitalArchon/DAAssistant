@@ -2203,15 +2203,18 @@ class PrivacySession:
         self._listed = set()            # private/ models the relay's list was read for
 
     @classmethod
-    def start(cls, config, uses=("text", "vision")):
+    def start(cls, config, uses=("text", "vision"), wait=True):
         """The session for a new conversation, or None when Privacy Mode is off.
 
         Raises PrivacyError when it is on and cannot be honoured: an operation must not
-        quietly fall back to the ordinary models.
+        quietly fall back to the ordinary models. `wait` False: as problems() has it, for
+        the main loop - whether Tinfoil's client can be used is not found out here if it
+        is not known yet (importing it takes most of a second), and the request finds
+        out instead, off the main loop.
         """
         if not getattr(config, "privacy_mode", False):
             return None
-        found = problems(config)
+        found = problems(config, wait=wait)
         if found:
             raise PrivacyError("Privacy Mode is on, but " + " ".join(
                 f[0].lower() + f[1:] for f in found) + " Nothing was sent.")

@@ -11,6 +11,7 @@ the app: a program it runs, the session bus, the desktop's own keybindings.
   gsettings once per schema and per custom shortcut, hyprctl twice, 15 s each at most.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -291,6 +292,54 @@ class FilesTheUserPicked(unittest.TestCase):
             self.assertEqual(disk.start_folder("/mnt/nas/saved"), os.path.expanduser("~"))
         self.assertEqual(disk.start_folder(os.path.join(self.dir, "not-there")), "")
         self.assertEqual(disk.start_folder(self.dir), self.dir)
+
+    def asked(self, path, statvfs):
+        """What disk.ask's process answers of `path`, run here with `statvfs` in place of
+        os.statvfs: [isdir, parent isdir, exists], or the exception it ended with."""
+        import contextlib
+        import io
+        import runpy
+
+        from assistant import disk
+        script = os.path.join(tempfile.mkdtemp(dir=self.dir), "ask.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(disk._ASK)
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", [script, path]), \
+                mock.patch.object(os, "statvfs", side_effect=statvfs), \
+                contextlib.redirect_stdout(out):
+            runpy.run_path(script, run_name="__main__")
+        return json.loads(out.getvalue())
+
+    def test_a_share_is_asked_what_its_client_cannot_answer_from_its_cache(self):
+        """isdir and exists were answered from the client's cache a few seconds after a
+        CIFS share was cut, and the lookup then waited in open() (seen live); statvfs is
+        always asked of the server."""
+        asked = []
+        self.assertEqual(self.asked(self.dir, lambda path: asked.append(path)),
+                         [True, True, True])
+        self.assertEqual(asked, [self.dir])
+        # Not there: the folder it would be in is asked instead.
+        missing = os.path.join(self.dir, "not-there")
+        asked.clear()
+
+        def refused(path):
+            asked.append(path)
+            if path == missing:
+                raise FileNotFoundError(path)
+
+        self.assertEqual(self.asked(missing, refused), [False, True, False])
+        self.assertEqual(asked, [missing, self.dir])
+
+        class Gone(Exception):
+            """statvfs on a share that has gone: it never comes back (the process is
+            ended at its time), and nothing is printed."""
+
+        def gone(_path):
+            raise Gone()
+
+        with self.assertRaises(Gone):
+            self.asked(self.dir, gone)
 
     def test_the_kernels_table_says_which_mounts_are_shares(self):
         from assistant import disk

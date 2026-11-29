@@ -32,11 +32,25 @@ START_SECONDS = 1.0
 _REMOTE = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "ceph", "glusterfs", "afs",
            "davfs", "ncpfs", "autofs", "fuse", "sshfs"}
 
+# The question asked of a path on a share, in a process of its own. A stat - isdir,
+# exists - and a folder's listing can be answered from the client's cache for a while
+# once the server has gone (NFS's attribute cache, SMB's leases): a lookup a few seconds
+# after a cut was told the folder answered, then waited in open() on a dictionary's
+# file (seen live, CIFS). statvfs is never answered from the cache - NFS asks the server
+# (FSSTAT), SMB too (QUERY_INFO) - and so waits while it has gone: it is asked as well,
+# of the path or, where that is not there, of the folder it would be in. A refusal is an
+# answer; only no answer at all is a share gone.
 _ASK = """\
 import json, os, sys
 path = sys.argv[1]
-print(json.dumps([os.path.isdir(path), os.path.isdir(os.path.dirname(path)),
-                  os.path.exists(path)]))
+found = [os.path.isdir(path), os.path.isdir(os.path.dirname(path)), os.path.exists(path)]
+for where in (path, os.path.dirname(path)):
+    try:
+        os.statvfs(where)
+        break
+    except OSError:
+        pass
+print(json.dumps(found))
 """
 
 

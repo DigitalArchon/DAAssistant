@@ -395,8 +395,7 @@ class TheRequestsItMakes(unittest.TestCase):
         assistant.service.release.side_effect = lambda: seen.append(self.opened())
         with mock.patch.object(app_module.webkitguard, "note_clean_exit",
                                side_effect=lambda: seen.append(self.opened())), \
-                mock.patch.object(app_module.Gtk, "main_quit"), \
-                mock.patch.object(app_module, "Notify", None):
+                mock.patch.object(app_module.Gtk, "main_quit"):
             assistant.quit()
         self.assertEqual(seen, [False, False])
         self.assertEqual(bus.sent[-1], ("Close", False))

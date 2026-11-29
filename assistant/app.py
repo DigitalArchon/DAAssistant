@@ -6,8 +6,8 @@ from . import gtkcompat
 from gi.repository import Gdk, GLib, Gtk
 
 from . import (APP_ID, APP_NAME, clipboard, coredumps, errors, icon as app_icon, imaging,
-                ipc, netguard, proxy, models as catalogue, privacy as privacy_module,
-                prompts, providers, recentguard, webkitguard)
+                ipc, netguard, notices, proxy, models as catalogue,
+                privacy as privacy_module, prompts, providers, recentguard, webkitguard)
 from .capture import CANCELLED, CaptureManager
 from .config import Config
 from . import keychain
@@ -22,10 +22,8 @@ from .ui.dialogs import (CaptureReviewDialog, SettingsDialog, TextReviewDialog,
                          use_saved_key_there)
 from .ui.tray import NO_TRAY, Tray
 
-if gtkcompat.has_notify():
-    from gi.repository import Notify
-else:  # pragma: no cover
-    Notify = None
+# How long quitting may take: what has not ended by then is left, and the process ends.
+QUIT_SECONDS = 5
 
 
 class Assistant:
@@ -51,16 +49,14 @@ class Assistant:
         if initial_action:
             GLib.idle_add(self.dispatch, initial_action)
         self._action_items = {}
-        self._notification = None
+        self._notifier = notices.Notifier(APP_NAME)
         self._settings_dialog = None
+        self._quitting = False
         # The review dialogs open now, each with how to bring what it says about where
         # its request goes up to date: see _watch_review.
         self._reviews = []
 
         self._load_css()
-
-        if Notify is not None:
-            Notify.init(APP_NAME)
 
         # From here on a failure inside a GTK callback is something the user can see and
         # send back, rather than a traceback written to a stderr nobody is reading.
@@ -303,19 +299,11 @@ class Assistant:
     # ---- helpers ----------------------------------------------------------
 
     def notify(self, message, urgency="low"):
-        """Replace the previous notification rather than stacking a new one."""
-        if Notify is not None:
-            try:
-                if self._notification is None:
-                    self._notification = Notify.Notification.new(APP_NAME, message, None)
-                else:
-                    self._notification.update(APP_NAME, message, None)
-                self._notification.set_urgency(
-                    Notify.Urgency.NORMAL if urgency == "normal" else Notify.Urgency.LOW)
-                self._notification.show()
-                return
-            except Exception:
-                pass
+        """Replace the previous notification rather than stacking a new one - sent
+        without waiting for the notification server (notices.py)."""
+        notifier = getattr(self, "_notifier", None)
+        if notifier is not None and notifier.show(message, urgency):
+            return
         print(f"[{APP_NAME}] {message}")
 
     def _on_premium_toggled(self, widget):
@@ -475,6 +463,8 @@ class Assistant:
         return self._start_privacy(uses)
 
     def dispatch(self, action):
+        if getattr(self, "_quitting", False):
+            return False                    # a key or --action as the app ends
         if getattr(self.hotkeys, "captured", None) and self.hotkeys.captured(action):
             return False                    # a key Settings > Shortcuts was waiting for
         handler = {
@@ -1242,7 +1232,9 @@ class Assistant:
             None, self.config, self.client, encyclopedia=self.encyclopedia,
             notify=self.notify, hotkeys=self.hotkeys)
         try:
-            if dialog.run() == Gtk.ResponseType.OK:
+            # Quit closes it (_end_dialogs), and nothing of it is saved then: Save after
+            # Quit set the shortcuts up again for an app that was ending.
+            if dialog.run() == Gtk.ResponseType.OK and not self._quitting_now():
                 values = dialog.values()
                 # The dialog holds Save while the address is refused; this is for
                 # whatever gets a response out of it all the same.
@@ -1369,24 +1361,42 @@ class Assistant:
             self.notify("Diagnostics copied")
         dialog.destroy()
 
+    def _quitting_now(self):
+        return bool(getattr(self, "_quitting", False))
+
+    @staticmethod
+    def _end_dialogs():
+        """Answer every dialog that is open as closed: each waits in a loop of its own
+        (Gtk.Dialog.run, a file chooser's), and Gtk.main_quit ends only the app's - so
+        Quit with Settings, a question or a chooser open left the app running, and
+        whatever was pressed in it next was done, for an app that was ending."""
+        for window in Gtk.Window.list_toplevels():
+            if isinstance(window, Gtk.Dialog) and window.get_visible():
+                try:
+                    window.response(Gtk.ResponseType.DELETE_EVENT)
+                except Exception as e:  # noqa: BLE001 - the others are ended all the same
+                    print(f"[app] a dialog not closed as the app quit: {e!r}")
+
     def quit(self):
         # First: not dumpable on the way out, and nothing asked of the portal from here
         # on makes it so - the connections close before any answer comes. See
         # coredumps.py.
         coredumps.quitting()
+        self._quitting = True
+        # However it goes from here, the process ends (_end_regardless).
+        if getattr(self, "_running", False):
+            _end_regardless(QUIT_SECONDS)
         # Quitting with a chat window still loading is not a WebKit crash; say so, or
         # the next start would wrongly fall back to plain text. See webkitguard.
         webkitguard.note_clean_exit()
+        self._end_dialogs()
         self.hotkeys.stop()
         self.service.release()
         # An encyclopedia import still running is stopped, and its half-built
-        # database removed: cut off as the app ended, it stayed, gigabytes of it.
-        self.encyclopedia.stop_import()
-        if Notify is not None:
-            try:
-                Notify.uninit()
-            except Exception:
-                pass
+        # database removed: cut off as the app ended, it stayed, gigabytes of it. Not
+        # waited for long: one stuck reading the DVD's copy on a share that has gone has
+        # its files removed all the same.
+        self.encyclopedia.stop_import(wait=1)
         Gtk.main_quit()
 
     def run(self):
@@ -1408,9 +1418,59 @@ class Assistant:
               f"{len(self.hotkeys.wanted)} bound")
         if self.hotkeys.problems or self.hotkeys.error:
             print(f"  not bound     : {self.hotkeys.error or self.hotkeys.problems}")
+        self._running = True
         try:
             Gtk.main()
         finally:
             # GTK writes the recent files list from its model as the loop ends: put back
             # what a file chooser of the app's changed in it (recentguard)
             recentguard.put_back()
+
+    def leave(self, code):
+        """Once the main loop has ended, the app ends. Python would first wait for every
+        worker thread that is not a daemon - the pools that attest a model's instances
+        (privacy.py, chutes.py), and each task queued in them - minutes with the tray
+        icon gone, and the bus name held all the while, so that the app started again
+        said it was running already. With any of them still at work the process ends
+        here, after the exit handlers have run; what they were doing was for an app that
+        is no longer there. Otherwise it ends as usual. As DA Media Browser's _leave."""
+        return leave(code)
+
+
+def leave(code):
+    """See Assistant.leave."""
+    import atexit
+    import sys
+    import threading
+    main = threading.main_thread()
+    if not any(thread.is_alive() and not thread.daemon and thread is not main
+               for thread in threading.enumerate()):
+        return code
+    atexit._run_exitfuncs()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001 - closed or gone: nothing to flush
+            pass
+    os._exit(code)
+
+
+def _end_regardless(seconds):
+    """End the process `seconds` from now, if it is still here: Quit always ends the
+    app, whatever on the main loop may be waiting still. A daemon thread, which goes
+    with the process when it ends first."""
+    import sys
+    import threading
+    import time
+
+    def watch():
+        time.sleep(seconds)
+        print(f"[app] quitting took more than {seconds} seconds: the process ends now")
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:  # noqa: BLE001 - closed or gone: nothing to flush
+                pass
+        os._exit(0)
+
+    threading.Thread(target=watch, daemon=True, name="da-assistant-quit").start()

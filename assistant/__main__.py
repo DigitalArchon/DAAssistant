@@ -83,7 +83,8 @@ def probe():
     advice = gtkcompat.webkit_advice() if display is not None else None
     if advice:
         print(advice)
-    print(f"Notifications  : {'libnotify' if gtkcompat.has_notify() else 'stdout only'}")
+    from . import notices
+    print(f"Notifications  : {notices.BUS_NAME if notices.available() else 'stdout only'}")
     if display is not None:
         from . import theming
         for line in theming.summary():
@@ -176,28 +177,41 @@ def main(argv=None):
     return run_app()
 
 
-def run_app(action=None, attempts=20, wait=0.25):
+# How long a second instance tries to hand its action to the first, in all.
+HAND_OVER_SECONDS = 5.0
+
+
+def run_app(action=None, attempts=20, wait=0.25, seconds=HAND_OVER_SECONDS):
     """Start the tray app in this process, and then do `action`, if any. Started twice
     at once - a key pressed twice before either was up - the second hands its action
-    to the first, which by then answers."""
+    to the first, which by then answers: tried `attempts` times, `seconds` in all at
+    most. Each try waited 5 seconds for an answer, and 20 of them made a key pressed
+    twice a process left for a minute and a half."""
     import time
     from . import ipc
     from .app import Assistant
     app = Assistant(initial_action=action)
     if not app.is_primary:
         if action:
+            deadline = time.monotonic() + seconds
             for _ in range(attempts):
-                ok, _message = ipc.send_action(action)
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                ok, _message = ipc.send_action(action,
+                                               timeout_ms=max(100, int(min(left, 1) * 1000)))
                 if ok:
                     return 0
-                time.sleep(wait)
+                time.sleep(min(wait, max(0.0, deadline - time.monotonic())))
         print(f"{APP_NAME} is already running.", file=sys.stderr)
         return 1
     try:
         app.run()
     except KeyboardInterrupt:
         app.quit()
-    return 0
+    # Ends the process when workers that are not daemons are left (Assistant.leave).
+    leave = getattr(app, "leave", None)
+    return leave(0) if callable(leave) else 0
 
 
 if __name__ == "__main__":

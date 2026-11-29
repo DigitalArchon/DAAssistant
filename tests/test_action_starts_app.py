@@ -47,7 +47,8 @@ class WithNothingRunning(unittest.TestCase):
     def test_one_started_alongside_hands_its_action_to_the_first(self):
         FakeApp.primary = False
         answers = iter([(False, "no owner"), (False, "starting"), (True, "ok")])
-        with mock.patch.object(ipc, "send_action", side_effect=lambda a: next(answers)):
+        with mock.patch.object(ipc, "send_action",
+                               side_effect=lambda a, **_kw: next(answers)):
             self.assertEqual(entry.run_app("ocr_only", wait=0), 0)
         self.assertFalse(FakeApp.made[0].ran)
 

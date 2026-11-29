@@ -15,6 +15,8 @@ from gi.repository import Gio, GLib
 from . import APP_ID
 
 OBJECT_PATH = "/org/digitalarchon/DAAssistant"
+# How long the bus is given to answer for the app's name.
+NAME_TIMEOUT_MS = 5000
 INTERFACE = "org.digitalarchon.DAAssistant"
 
 INTROSPECTION = f"""
@@ -56,7 +58,7 @@ class Service:
         result = self.bus.call_sync(
             "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
             "RequestName", GLib.Variant("(su)", (APP_ID, flags)),
-            GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, -1, None)
+            GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, NAME_TIMEOUT_MS, None)
         # 1 = PRIMARY_OWNER, 4 = ALREADY_OWNER
         code = result.unpack()[0]
         owned = code in (1, 4)
@@ -78,9 +80,19 @@ class Service:
             Gio.DBusError.quark(), Gio.DBusError.UNKNOWN_METHOD, f"Unknown: {method}")
 
     def release(self):
+        """Let go of the name as the app quits - not waiting for the bus to answer -
+        so that the app started again at once is the one that owns it, whatever this
+        process still has to finish."""
         if self.bus is not None and self.registration_id is not None:
             self.bus.unregister_object(self.registration_id)
             self.registration_id = None
+            try:
+                self.bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                              "org.freedesktop.DBus", "ReleaseName",
+                              GLib.Variant("(s)", (APP_ID,)), None, Gio.DBusCallFlags.NONE,
+                              NAME_TIMEOUT_MS, None, None)
+            except GLib.Error as e:
+                print(f"[ipc] the name was not let go of: {e.message}")
 
 
 def send_action(action, timeout_ms=5000):

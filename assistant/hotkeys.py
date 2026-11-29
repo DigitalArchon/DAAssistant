@@ -631,10 +631,32 @@ class PortalHotkeys:
                 self._tell(self.session_handle, "org.freedesktop.portal.Session", "Close",
                            None)
                 self.session_handle = None
-            # Ours alone: the portal ends whatever is left on it when it goes.
-            self.bus.flush_sync(None)
+            # Ours alone: the portal ends whatever is left on it when it goes. The Close
+            # is given a moment to be written, on the way out, and no more: a bus that
+            # does not take it held the quit for as long as it did not.
+            _flush(self.bus)
             self.bus.close(None, None, None)
             self.bus = None
+
+
+# How long what is queued on a connection that closes is given to go out.
+FLUSH_SECONDS = 1.0
+
+
+def _flush(bus, seconds=FLUSH_SECONDS):
+    """bus.flush_sync, waited for `seconds` at most: on a thread of its own, which is
+    left to it after that (a daemon, gone with the process)."""
+    import threading
+
+    def flush():
+        try:
+            bus.flush_sync(None)
+        except Exception as e:  # noqa: BLE001 - the connection goes all the same
+            print(f"[hotkeys] the portal's connection not flushed: {e!r}")
+
+    worker = threading.Thread(target=flush, daemon=True, name="da-assistant-flush")
+    worker.start()
+    worker.join(seconds)
 
 
 def _log(what):

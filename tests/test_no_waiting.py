@@ -137,6 +137,28 @@ class AClipboardWhoseOwnerDoesNotAnswer(unittest.TestCase):
                                          timeout=0.5))
         self.assertLess(time.monotonic() - started, 0.5 + procs.END_SECONDS + 1.5)
 
+    def test_nothing_copied_is_read_as_nothing_without_reading_an_empty_answer(self):
+        """request_targets, and get_targets of an answer with no data, hand PyGObject
+        3.58 a NULL array of length -1, which it dereferences: the AppImage died at Look
+        up word with nothing copied and one of its windows focused (seen live). TARGETS
+        is asked for as contents, and an empty answer is not read (support.FakeBoard
+        refuses request_targets, and FakeSelection an empty get_targets)."""
+        from assistant import clipboard
+        empty = support.FakeBoard()
+        self.assertEqual(clipboard._targets(empty), set())
+        self.assertEqual(clipboard.offers(empty), (False, False))
+        self.assertEqual(empty.asked, ["targets", "targets"])
+        held = support.FakeBoard("glorp", image=True)
+        self.assertEqual(clipboard._targets(held), {"UTF8_STRING", "text/plain",
+                                                    "image/png"})
+        self.assertEqual(clipboard.offers(held), (True, True))
+        with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=empty), \
+                mock.patch.object(clipboard.session, "session_type",
+                                  return_value="wayland"), \
+                mock.patch.object(clipboard, "_current", return_value=True), \
+                mock.patch.object(clipboard.shutil, "which", lambda name: None):
+            self.assertEqual(clipboard.get_text(), (None, "empty"))
+
 
 class TheDesktopsKeybindings(unittest.TestCase):
     def setUp(self):

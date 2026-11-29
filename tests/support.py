@@ -86,6 +86,25 @@ def settled_manager():
     return Settled
 
 
+class FakeSelection:
+    """A Gtk.SelectionData answering TARGETS: `names`, or - none, nothing being copied -
+    no data at all (length -1), whose get_targets PyGObject 3.58 cannot hand back
+    without dying, and which is never to be asked (clipboard._named_targets)."""
+
+    def __init__(self, names):
+        self.names = list(names)
+
+    def get_length(self):
+        return 4 * len(self.names) if self.names else -1
+
+    def get_targets(self):
+        if not self.names:
+            raise AssertionError("get_targets asked of an empty answer: PyGObject 3.58 "
+                                 "dies there")
+        return True, [type("Atom", (), {"name": lambda _s, n=n: n})()
+                      for n in self.names]
+
+
 class FakeBoard:
     """A Gtk.Clipboard of a test's own, answering at once the requests the app makes of
     one (clipboard._request): its text, its picture, and the targets that say what it
@@ -118,8 +137,17 @@ class FakeBoard:
     def request_image(self, callback, *data):
         self._answer("image", callback, self.pixbuf, data)
 
+    def request_contents(self, target, callback, *data):
+        """TARGETS, the only contents the app asks for: answered as GTK answers, with a
+        Gtk.SelectionData - one with no data at all when nothing is held (FakeSelection)."""
+        name = target.name() if hasattr(target, "name") else str(target)
+        if name != "TARGETS":
+            raise AssertionError(f"contents asked for as {name}")
+        self._answer("targets", callback, FakeSelection(self.targets()), data)
+
     def request_targets(self, callback, *data):
-        self._answer("targets", callback, self.targets(), data)
+        raise AssertionError("request_targets is not asked: PyGObject 3.58 dies on its "
+                             "answer when nothing is copied (clipboard._named_targets)")
 
     def wait_for_text(self):
         raise AssertionError("GTK's wait_for_text is not asked")

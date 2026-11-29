@@ -98,21 +98,22 @@ def _left(most):
     return max(0.0, min(most, _deadline - time.monotonic()))
 
 
-def _request(board, method):
-    """GTK's answer to board.`method`(callback) - request_text, request_image,
-    request_targets - with the main loop kept turning, as GTK's wait_for_* turns it (the
+def _request(board, method, *args, take=None):
+    """GTK's answer to board.`method`(*args, callback) - request_text, request_image,
+    request_contents - with the main loop kept turning, as GTK's wait_for_* turns it (the
     owner may be this very app), until it comes: GTK_SECONDS at most, and no more than
     the read has left. None when it has not come by then; GTK's answer, if it comes
-    later, is let go of."""
+    later, is let go of. `take(answer)`, if given, is what is kept of it, read while the
+    callback runs: a Gtk.SelectionData is GTK's to free once it returns."""
     wait = _left(GTK_SECONDS)
     if wait <= 0:
         return None
     box = []
 
     def answered(_board, value, *_rest):
-        box.append(value)
+        box.append(take(value) if take is not None else value)
 
-    getattr(board, method)(answered)
+    getattr(board, method)(*args, answered)
     deadline = time.monotonic() + wait
     context = GLib.MainContext.default()
     while not box and time.monotonic() < deadline:
@@ -121,15 +122,35 @@ def _request(board, method):
     return box[0] if box else None
 
 
-def _targets(board):
-    """The names of what `board` offers (its targets: "UTF8_STRING", "image/png",
-    "text/uri-list"), asked as _request asks; () for no answer."""
-    atoms = _request(board, "request_targets") or ()
+def _named_targets(data):
+    """The target names in a TARGETS answer, read only where the owner gave one.
+
+    Nothing copied - no owner at all - is answered with no data, and both GTK's
+    request_targets and SelectionData.get_targets then hand PyGObject a NULL array of
+    length -1, which PyGObject 3.58 (the AppImage's) dereferences: the app died, SIGSEGV
+    in _gi, at Look up word, Translate or Query clipboard text, or a paste into a chat,
+    with nothing on the clipboard and one of its windows focused (seen live on Omarchy;
+    the same under X11). PyGObject 3.48 gave an empty list."""
+    try:
+        if data is None or data.get_length() <= 0:
+            return set()
+        found, atoms = data.get_targets()
+    except Exception:  # noqa: BLE001 - an answer that cannot be read offers nothing
+        return set()
     names = set()
-    for atom in atoms if isinstance(atoms, (list, tuple)) else ():
+    for atom in (atoms or ()) if found else ():
         name = atom.name() if hasattr(atom, "name") else atom
         names.add(str(name))
     return names
+
+
+def _targets(board):
+    """The names of what `board` offers (its targets: "UTF8_STRING", "image/png",
+    "text/uri-list"), asked for as TARGETS (request_contents), as _request asks; an
+    empty set for no answer. Not request_targets: see _named_targets."""
+    names = _request(board, "request_contents", Gdk.Atom.intern("TARGETS", False),
+                     take=_named_targets)
+    return names if isinstance(names, set) else set()
 
 
 def _offers_image(board):

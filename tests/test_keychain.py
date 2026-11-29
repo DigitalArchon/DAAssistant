@@ -202,6 +202,124 @@ class SystemKeychainFailures(unittest.TestCase):
             keyring.set_keyring(before)
 
 
+class _Stalled:
+    """A keyring backend - not the real keyring - that answers only once let go: one
+    that is locked, its password prompt unanswered."""
+
+    def __init__(self, secrets=None):
+        import threading
+
+        import keyring.backend
+
+        held = self
+
+        class Backend(keyring.backend.KeyringBackend):
+            priority = 5
+
+            def get_password(self, service, name):
+                held.asked.append(name)
+                held.go.wait(30)
+                return held.secrets.get(name)
+
+            def set_password(self, service, name, value):
+                held.go.wait(30)
+                held.secrets[name] = value
+
+            def delete_password(self, service, name):
+                held.go.wait(30)
+                held.secrets.pop(name, None)
+
+        self.go = threading.Event()
+        self.asked = []
+        self.secrets = dict(secrets or {})
+        self.backend = Backend()
+
+
+class AKeyringThatDoesNotAnswer(unittest.TestCase):
+    """A locked keyring waits for its password, for good with nobody there to give it:
+    the app read up to nine keys from it at every start, before the tray icon was there,
+    each with no limit. Now each call is given keychain.ANSWER_SECONDS, the calls after
+    one that went unanswered fail at once, and the keys are read once it answers. No
+    test here reaches the real keyring: the backend is one of the test's own."""
+
+    def setUp(self):
+        import keyring
+
+        from assistant import keychain
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "config.json")
+        self.keychain = keychain
+        self.stalled = _Stalled({"api_key": "sk-kept"})
+        before = keyring.get_keyring()
+        keyring.set_keyring(self.stalled.backend)
+        self.addCleanup(keyring.set_keyring, before)
+        self.addCleanup(self._settle)
+        self.answering = []
+        self.addCleanup(self._forget_callbacks, list(keychain._answering))
+        keychain.when_answering(lambda: self.answering.append(True))
+
+    def _forget_callbacks(self, before):
+        self.keychain._answering[:] = before
+
+    def _settle(self, seconds=10):
+        """Let the stalled call go, and wait for the keyring's thread to be idle."""
+        import time
+        self.stalled.go.set()
+        deadline = time.monotonic() + seconds
+        while self.keychain.waiting() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    def test_the_start_waits_for_it_once_and_briefly(self):
+        import time
+        started = time.monotonic()
+        config = Config(self.path, keychain=SystemKeychain())
+        took = time.monotonic() - started
+        self.assertLess(took, self.keychain.ANSWER_SECONDS + 1.5)
+        self.assertEqual(config.api_key, "")
+        self.assertIn("did not answer", config.keychain_error)
+        self.assertTrue(config.keychain.waiting())
+        # Only the first key was asked for: the rest failed at once, not each in turn.
+        self.assertEqual(self.stalled.asked, ["api_key"])
+
+    def test_its_keys_are_read_once_it_answers(self):
+        import time
+        config = Config(self.path, keychain=SystemKeychain())
+        self.assertEqual(config.api_key, "")
+        self.stalled.go.set()                       # the password given
+        deadline = time.monotonic() + 5
+        while not self.answering and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.answering, [True], "told that it answers again")
+        self.assertTrue(config.secrets_again())
+        self.assertEqual(config.api_key, "sk-kept")
+        self.assertIsNone(config.keychain_error)
+        self.assertEqual(config.key_origins.get("api_key"), "https://nano-gpt.com:443")
+
+    def test_a_key_typed_meanwhile_is_given_to_it_and_not_replaced(self):
+        config = Config(self.path, keychain=SystemKeychain())
+        config.openrouter_api_key = "sk-typed"
+        with self.assertRaises(KeychainError):
+            config.save()                           # still waiting: not taken
+        self._settle(5)
+        self.assertTrue(config.secrets_again())
+        self.assertEqual(config.openrouter_api_key, "sk-typed")
+        self.assertEqual(self.stalled.secrets.get("openrouter_api_key"), "sk-typed")
+        self.assertEqual(config.api_key, "sk-kept")
+
+    def test_a_call_given_up_before_it_began_is_never_made_late(self):
+        import time
+        chain = SystemKeychain()
+        with self.assertRaises(self.keychain.NotAnswering):
+            chain.get("api_key")
+        with self.assertRaises(self.keychain.NotAnswering):
+            chain.set("tinfoil_api_key", "sk-late")     # fails at once, not queued
+        self._settle(5)
+        time.sleep(0.2)
+        self.assertNotIn("tinfoil_api_key", self.stalled.secrets)
+        self.assertEqual(chain.get("api_key"), "sk-kept")   # asked again as before
+
+
 if __name__ == "__main__":
     unittest.main()
 

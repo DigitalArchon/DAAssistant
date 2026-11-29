@@ -10,6 +10,7 @@ from . import (APP_ID, APP_NAME, clipboard, coredumps, errors, icon as app_icon,
                 prompts, providers, recentguard, webkitguard)
 from .capture import CANCELLED, CaptureManager
 from .config import Config
+from . import keychain
 from .keychain import KeychainError
 from .hotkeys import (ACTIONS, CUSTOM_ACTIONS, ENCYCLOPEDIA_ACTIONS, HotkeyManager,
                       custom_defined, labels as action_labels, migrate as migrate_hotkeys)
@@ -35,6 +36,10 @@ class Assistant:
         from . import collector
         collector.install()
         self.config = Config()
+        # A keyring that did not answer in time (keychain.NotAnswering) is read again
+        # once it does: unlocked, its password given after the app went on without it.
+        self._keyring_pending = False
+        keychain.when_answering(lambda: GLib.idle_add(self._keyring_answered))
         proxy.apply(self.config)
         self.client = LLMClient(self.config)
         self.capture = CaptureManager()
@@ -90,7 +95,11 @@ class Assistant:
         if proxy.refusal():
             problems.append(f"The proxy in Settings cannot be used, so nothing is sent "
                             f"until it can, or is taken out: {proxy.refusal()}")
-        if self.config.keychain_error:
+        if self.config.keychain_error and self._keyring_waiting():
+            # Locked, its prompt unanswered: the keys are read once it answers.
+            problems.append(f"{self.config.keychain_error} The API keys kept in it are "
+                            "used once it answers.")
+        elif self.config.keychain_error:
             problems.append(f"{self.config.keychain_error} API keys, and passwords in "
                             "addresses, cannot be kept between runs.")
         if providers.unready(self.config):
@@ -170,6 +179,31 @@ class Assistant:
 
     def _startup_notice(self, message):
         self.notify(message, urgency="normal")
+        return False
+
+    def _keyring_waiting(self):
+        waiting = getattr(self.config.keychain, "waiting", None)
+        return bool(waiting()) if callable(waiting) else False
+
+    def _keyring_answered(self):
+        """The keyring has answered a call it was given up on (keychain.when_answering):
+        unlocked once the app had gone on without it. The keys kept in it are read
+        again (Config.secrets_again), and used from now on - but not while Settings is
+        open: its fields are what the config had as it opened, and a Save would then
+        take each key out that the keyring has just given back. Read once it closes.
+        An idle callback."""
+        if getattr(self, "_settings_dialog", None) is not None:
+            self._keyring_pending = True
+            return False
+        self._keyring_pending = False
+        if not self.config.secrets_again():
+            return False
+        proxy.apply(self.config)
+        if not providers.unready(self.config):
+            self._warm_catalogue()
+        self._refresh_reviews()
+        self._settings_changed_in_chats()
+        self.notify("The keyring has answered: the API keys kept in it are used now.")
         return False
 
     def _build_menu(self):
@@ -1280,6 +1314,8 @@ class Assistant:
         finally:
             self._settings_dialog = None
             dialog.destroy()
+            if getattr(self, "_keyring_pending", False):
+                GLib.idle_add(self._keyring_answered)
 
     def _report_hotkeys(self):
         """Say which shortcuts could not be bound as asked, if any - where the portal

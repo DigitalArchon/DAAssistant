@@ -662,6 +662,74 @@ class Config:
             kept[name] = stored
         return moved
 
+    def secrets_again(self):
+        """The keyring answered after all - its password given once the app had gone on
+        without it (keychain.NotAnswering): what it holds is read again. A key, or an
+        address's password, not changed since the start takes the keyring's, and one
+        the file held is moved there, as load() does; one changed since that the keyring
+        could not take is given to it now, as save() would have. Nothing else changes.
+        True if any secret in use changed; False too while the keyring still does not
+        answer."""
+        if self.keychain_error is None:
+            return False
+        kept = object.__getattribute__(self, "_kept")
+        loose = object.__getattribute__(self, "_loose")
+        self.keychain_error = None
+        found, moved = {}, False
+        try:
+            for key in SECRETS:
+                value = getattr(self, key, "") or ""
+                if value != kept.get(key, "") and value not in loose:
+                    # Changed since, and not taken: what the user asked for.
+                    if value:
+                        self.keychain.set(key, value)
+                    else:
+                        self.keychain.delete(key)
+                    kept[key] = value
+                    continue
+                stored = self.keychain.get(key) or ""
+                if value and value in loose and not stored:
+                    self.keychain.set(key, value)
+                    stored, moved = value, True
+                kept[key] = stored
+                if stored and stored != value:
+                    found[key] = stored
+            for key in ADDRESSES:
+                name = ADDRESS_SECRET.format(key)
+                value = getattr(self, key, "") or ""
+                # What save() keeps of it there: the address whole, if it has a password.
+                wanted = value if netguard.without_password(value) != value else ""
+                if wanted != kept.get(name, ""):
+                    if wanted:
+                        self.keychain.set(name, wanted)
+                    else:
+                        self.keychain.delete(name)
+                    kept[name] = wanted
+                    moved = moved or wanted in loose
+                    continue
+                if wanted or not value:
+                    continue
+                stored = self.keychain.get(name) or ""
+                kept[name] = stored
+                if stored and netguard.without_password(stored) == value:
+                    found[key] = stored
+        except KeychainError as e:
+            self.keychain_error = str(e)
+            return False
+        object.__setattr__(self, "_loading", True)
+        try:
+            for key, value in found.items():
+                setattr(self, key, value)
+        finally:
+            object.__setattr__(self, "_loading", False)
+        moved = self._adopt_key_origins() or moved
+        if moved:
+            try:
+                self.save()                 # the file without the keys now kept
+            except (OSError, KeychainError):
+                pass                        # it goes at the next save
+        return bool(found)
+
     def _address(self, key, written):
         """The address to use for `key`, of which config.json now has `written`: the one
         in memory or the keychain's, if either is that address with its password."""

@@ -105,6 +105,8 @@ class DictionariesNotListedNow(TempDir):
         from assistant.ui.dialogs import SettingsDialog
         dialog = SettingsDialog(None, config, type("Client", (), {"config": config}))
         self.addCleanup(dialog.destroy)
+        # Listed off the main loop: once the rows are there.
+        self.assertTrue(support.pump(lambda: dialog.dictionaries_listing is None, 15))
         return dialog
 
     def test_a_folder_that_cannot_be_read_keeps_the_order_and_what_is_off(self):

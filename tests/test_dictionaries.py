@@ -1942,6 +1942,7 @@ class Ordering(unittest.TestCase):
         config.dictionaries_dir = self.folder
         dialog = SettingsDialog(None, config, type("C", (), {"config": config}))
         try:
+            self.assertTrue(support.pump(lambda: dialog.dictionaries_listing is None, 15))
             order = dialog.values()["dictionaries_order"]
             self.assertEqual([os.path.basename(p) for p in order], ["a.dsl", "b.dsl", "c.dsl"])
             last = dialog.dictionary_list.get_children()[2].get_child()
@@ -1957,7 +1958,10 @@ class Ordering(unittest.TestCase):
         from assistant.ui.dialogs import SettingsDialog
         config = Config(os.path.join(self.dir, "c.json"))
         config.dictionaries_dir = self.folder
-        return SettingsDialog(None, config, type("C", (), {"config": config}))
+        dialog = SettingsDialog(None, config, type("C", (), {"config": config}))
+        # Listed off the main loop: once the rows are there.
+        support.pump(lambda: dialog.dictionaries_listing is None, 15)
+        return dialog
 
     def _order(self, dialog):
         return [os.path.basename(p) for p in dialog.values()["dictionaries_order"]]
@@ -2754,6 +2758,156 @@ class DictionaryWindow(unittest.TestCase):
         finally:
             release.set()
             window.destroy()
+
+
+
+class AFolderThatDoesNotAnswer(unittest.TestCase):
+    """The dictionaries folder may be on a network share. It was walked, and each
+    dictionary in it opened, on the main loop - as a Look up window was made, after
+    every lookup, and each time Settings opened - and a lookup on a share that had gone
+    held the window, its Send and the lock every other window's bar took, for good."""
+
+    setUp, tearDown = DictionaryWindow.setUp, DictionaryWindow.tearDown
+    _run_until = DictionaryWindow._run_until
+
+    def gone(self):
+        """The folder's share, gone: mounted over the network, not answering."""
+        from assistant import disk
+        return (mock.patch.object(disk, "remote", return_value=True),
+                mock.patch.object(disk, "ask", return_value=None))
+
+    def test_a_lookup_there_says_so_without_waiting_on_it(self):
+        from assistant import disk
+        first, second = self.gone()
+        with first, second:
+            with self.assertRaises(disk.ShareGone):
+                self.library.look_up("glorp")
+            with self.assertRaises(disk.ShareGone):
+                self.library.listing()
+
+    def test_the_window_and_its_bar_are_made_without_waiting_for_the_folder(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def listing():
+            release.wait(20)
+            return self.library.listing()
+
+        started = time.monotonic()
+        window = chat.ChatWindow(StubApp(self.config, self.client), "Look up", [],
+                                 web_search=False, lookup=self.library.look_up,
+                                 dictionary_list=listing)
+        try:
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual(window.dictionary_bar.get_children(), [])
+            release.set()
+            self.assertTrue(self._run_until(
+                lambda: len(window.dictionary_bar.get_children()) == 1))
+        finally:
+            window.destroy()
+
+    def test_stop_gives_the_window_back_at_once_and_its_lookup_is_let_go_of(self):
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+        # Another window's lookup, stuck - on a share that has gone - with the index.
+        holder = threading.Thread(target=lambda: self.library._index_lock.acquire() and (
+            hold.wait(20), self.library._index_lock.release()), daemon=True)
+        holder.start()
+        time.sleep(0.1)
+        window = chat.ChatWindow(StubApp(self.config, self.client), "Look up", [],
+                                 web_search=False, lookup=self.library.look_up,
+                                 lookup_word="glorp")
+        try:
+            self.assertTrue(window._looking)
+            self.assertTrue(window.stop_button.get_visible())
+            started = time.monotonic()
+            window._stop()
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.assertFalse(window._looking)
+            self.assertEqual(window.status.get_text(), "Lookup stopped")
+            self.assertFalse(window.stop_button.get_visible())
+            window.entry.get_buffer().set_text("Is it real?")
+            window._send()                          # the window sends again
+            self.assertTrue(self._run_until(lambda: window._cancel is None
+                                            and len(window.conversation) == 2))
+            hold.set()
+            self._run_until(lambda: False, timeout=1)
+            self.assertEqual([t["role"] for t in window.conversation],
+                             ["user", "assistant"], "nothing the lookup found is used")
+        finally:
+            hold.set()
+            window.destroy()
+
+    def test_escape_stops_it_too(self):
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+        self.library._index_lock.acquire()
+        self.addCleanup(self.library._index_lock.release)
+        window = chat.ChatWindow(StubApp(self.config, self.client), "Look up", [],
+                                 web_search=False, lookup=self.library.look_up,
+                                 lookup_word="glorp")
+        try:
+            from gi.repository import Gdk
+            event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            event.keyval = Gdk.KEY_Escape
+            self.assertTrue(window._on_window_key(window, event))
+            self.assertFalse(window._looking)
+        finally:
+            window.destroy()
+
+    def test_an_index_being_built_stops_between_batches(self):
+        cancel = threading.Event()
+        big = os.path.join(self.config.dictionaries_dir, "made-up.dsl")
+        write_dsl(big, '#NAME "Big"\n\n' + "".join(
+            f"word{i}\n\t[m1]entry {i}\n\n" for i in range(60000)))
+        said = []
+
+        def status(message):
+            said.append(message)
+            cancel.set()                    # stopped as indexing begins
+
+        with self.assertRaises(dictionaries.Stopped):
+            self.library.look_up("word1", status, cancel=cancel)
+        self.assertTrue(any("Indexing" in message for message in said))
+        # Rolled back: the next lookup indexes it whole.
+        found = self.library.look_up("word59999")
+        self.assertEqual(found["results"][0]["entries"][0]["text"].strip(), "entry 59999")
+
+    def test_a_failure_not_its_files_is_tried_again_in_a_while(self):
+        with mock.patch.object(dsl.DSL, "headwords", side_effect=OSError("not just now")):
+            self.assertEqual(self.library.look_up("glorp")["results"], [])
+        self.assertEqual(self.library.look_up("glorp")["results"], [],
+                         "not straight away")
+        later = time.monotonic() + dictionaries.RETRY_SECONDS + 1
+        with mock.patch.object(dictionaries.time, "monotonic", return_value=later):
+            self.assertEqual(len(self.library.look_up("glorp")["results"]), 1)
+
+    def test_settings_lists_them_without_waiting_for_the_folder(self):
+        from assistant.ui.dialogs import SettingsDialog
+        release = threading.Event()
+        self.addCleanup(release.set)
+        available = Library.available
+
+        def slow(library):
+            release.wait(20)
+            return available(library)
+
+        with mock.patch.object(Library, "available", slow):
+            started = time.monotonic()
+            dialog = SettingsDialog(None, self.config,
+                                    type("C", (), {"config": self.config}))
+            try:
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(dialog._dictionary_order(), [])
+                # Saved meanwhile: as they were.
+                self.assertEqual(dialog.values()["dictionaries_order"],
+                                 list(self.config.dictionaries_order or []))
+                release.set()
+                self.assertTrue(support.pump(lambda: dialog.dictionaries_listing is None,
+                                             15))
+                self.assertEqual(len(dialog._dictionary_order()), 1)
+            finally:
+                dialog.destroy()
 
 
 if __name__ == "__main__":

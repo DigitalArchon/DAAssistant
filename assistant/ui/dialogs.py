@@ -1762,6 +1762,7 @@ class SettingsDialog(Gtk.Dialog):
         page.pack_start(scrolled, True, True, 0)
         self._dictionary_checks = {}
         self._listed_folder = None
+        self.dictionaries_listing = None        # the listing under way (offloop.Job)
         self._list_dictionaries()
 
         page.pack_start(Gtk.Separator(), False, False, 6)
@@ -1920,7 +1921,14 @@ class SettingsDialog(Gtk.Dialog):
 
     def _list_dictionaries(self):
         """A row per dictionary in the folder, in lookup order: ticked unless disabled,
-        with arrows to move it up and down."""
+        with arrows to move it up and down.
+
+        Listed off the main loop (offloop.run): the listing looks through the folder and
+        opens each dictionary in it, and the folder may be on a share - it was done on
+        the main loop each time Settings opened, the times it opens by itself included.
+        Until the rows come, Save keeps the order and what is off as they were
+        (_dictionary_values)."""
+        from .. import offloop
         from ..reference.dictionaries import Library
         folder = self.dictionaries_dir.get_text().strip()
         if folder == self._listed_folder:
@@ -1932,19 +1940,47 @@ class SettingsDialog(Gtk.Dialog):
         disabled |= {path for path, check in self._dictionary_checks.items()
                      if not check.get_active()}
         order = self._dictionary_order() or list(self.config.dictionaries_order or [])
+        self._dictionary_note("Looking in the folder…" if folder else "No folder chosen")
+        if not folder:
+            return
+        self._listings = number = getattr(self, "_listings", 0) + 1
+        staged = self.config.detached(dictionaries_dir=folder, dictionaries_order=order)
+
+        def listed(found):
+            if not self._closed and number == self._listings:
+                self.dictionaries_listing = None
+                self._show_dictionary_rows(found, disabled, folder)
+
+        def failed(error):
+            if not self._closed and number == self._listings:
+                self.dictionaries_listing = None
+                self._dictionary_note(f"The dictionaries could not be listed: "
+                                      f"{errors.describe(error)}")
+
+        self.dictionaries_listing = offloop.run(
+            lambda: Library(staged).available(), listed, failed,
+            what="The dictionaries folder", name="da-assistant-dictionaries")
+
+    def _dictionary_note(self, text):
+        """The list emptied, with `text` in it."""
         for child in self.dictionary_list.get_children():
             child.destroy()
         self._dictionary_checks = {}
-        found = Library(self.config.detached(dictionaries_dir=folder,
-                                             dictionaries_order=order)).available()
+        label = Gtk.Label(label=text, xalign=0, wrap=True)
+        label.get_style_context().add_class("dim-label")
+        label.set_margin_start(8)
+        label.set_margin_top(6)
+        self.dictionary_list.add(label)
+        self.dictionary_list.show_all()
+
+    def _show_dictionary_rows(self, found, disabled, folder):
         if not found:
-            text = ("No DSL or StarDict dictionaries in this folder" if folder
-                    else "No folder chosen")
-            label = Gtk.Label(label=text, xalign=0)
-            label.get_style_context().add_class("dim-label")
-            label.set_margin_start(8)
-            label.set_margin_top(6)
-            self.dictionary_list.add(label)
+            self._dictionary_note("No DSL or StarDict dictionaries in this folder" if folder
+                                  else "No folder chosen")
+            return
+        for child in self.dictionary_list.get_children():
+            child.destroy()
+        self._dictionary_checks = {}
         for path, name in found:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             handle = Gtk.EventBox()

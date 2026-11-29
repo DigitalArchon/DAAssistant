@@ -483,6 +483,8 @@ class ChatWindow(Gtk.Window):
         self._pending_js = []
         self._lookup = lookup
         self._encyclopedia = encyclopedia
+        # False, or the threading.Event a dictionary lookup under way stops by (Stop,
+        # Escape); True while the encyclopedia's own search runs (its window's).
         self._looking = False
         self._hidden_dictionaries = set()       # paths switched off in this window
         self._redraw_after_answer = False
@@ -603,8 +605,12 @@ class ChatWindow(Gtk.Window):
             box.pack_start(self._build_privacy_banner(), False, False, 0)
         self._dictionary_list = dictionary_list
         self._dictionary_buttons = {}
+        self._listed_number = 0             # the newest listing shown (_show_dictionaries)
         if lookup is not None and dictionary_list is not None:
-            box.pack_start(self._build_dictionary_bar(dictionary_list()), False, False, 0)
+            # Filled once the folder has been looked at, off the main loop: it may be on
+            # a share, whose every file the listing reads (_list_dictionaries).
+            box.pack_start(self._build_dictionary_bar([]), False, False, 0)
+            self._list_dictionaries()
 
         self.bubbles = None                 # the plain-text view, when WebKit is not used
         self.view = self._build_view()
@@ -2351,25 +2357,59 @@ class ChatWindow(Gtk.Window):
 
     def _look_up(self, word, add=False):
         """Look `word` up in the user's dictionaries, off the main loop: on a page of
-        its own, or with `add`, below what this page has already."""
+        its own, or with `add`, below what this page has already.
+
+        Stop (and Escape) end it: the window is the user's again at once, and whatever
+        the lookup brings later is let go of. It was the user's again only once the
+        lookup's thread came back - never, for one stuck on a share that had gone, and
+        until then the window would send nothing."""
+        import inspect
         import threading
 
         word = " ".join((word or "").split())
         if not word or self._lookup is None or self._busy():
             return
-        self._looking = True
+        cancel = self._looking = threading.Event()
         self.status.set_text(f"Looking up “{word}”…")
+        if self._cancel is None:
+            self.stop_button.show()
+        try:
+            stoppable = "cancel" in inspect.signature(self._lookup).parameters
+        except (TypeError, ValueError):
+            stoppable = False
+
+        def said(message):
+            if not cancel.is_set():
+                GLib.idle_add(self._set_status, message)
 
         def worker():
             try:
-                found = self._lookup(word, lambda m: GLib.idle_add(self._set_status, m))
+                found = (self._lookup(word, said, cancel=cancel) if stoppable
+                         else self._lookup(word, said))
+                listed = self._listed() if self._dictionary_list is not None else None
+            except dictionaries.Stopped:
+                return                      # stopped: the window has moved on already
             except Exception as e:
+                if cancel.is_set():
+                    return
                 errors.record(f"Dictionary lookup of {word!r} failed: {e!r}")
-                GLib.idle_add(self._on_looked_up, None, errors.describe(e), add)
+                GLib.idle_add(self._on_looked_up, None, errors.describe(e), add, cancel)
             else:
-                GLib.idle_add(self._on_looked_up, found, None, add)
+                GLib.idle_add(self._on_looked_up, found, None, add, cancel, listed)
 
-        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=worker, daemon=True, name="da-assistant-lookup").start()
+
+    def _stop_lookup(self):
+        """Stop the dictionary lookup under way: the window is the user's again now."""
+        cancel = self._looking
+        if not hasattr(cancel, "set"):
+            return False
+        cancel.set()
+        self._looking = False
+        if self._cancel is None:
+            self.stop_button.hide()
+        self.status.set_text("Lookup stopped")
+        return True
 
     def _on_lookup_key(self, entry, event):
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and \
@@ -2389,11 +2429,15 @@ class ChatWindow(Gtk.Window):
                     context=dictionaries.as_context(visible, LOOKUP_CONTEXT_CHARS))
         return turn
 
-    def _on_looked_up(self, found, failure, add=False):
+    def _on_looked_up(self, found, failure, add=False, cancel=None, listed=None):
         if self._destroyed:
             return False
+        if cancel is not None and (cancel.is_set() or cancel is not self._looking):
+            return False                    # stopped, and the window has moved on
         self._looking = False
-        self._refresh_dictionary_notes()
+        if self._cancel is None:
+            self.stop_button.hide()
+        self._refresh_dictionary_notes(listed)
         if failure:
             self.status.set_text(f"Lookup failed: {failure}")
             return False
@@ -2481,10 +2525,11 @@ class ChatWindow(Gtk.Window):
             if event.keyval == Gdk.KEY_Escape:
                 self.find_bar.close()
                 return True
-        if event.keyval == Gdk.KEY_Escape and self._cancel is not None:
+        if event.keyval == Gdk.KEY_Escape and (self._cancel is not None
+                                               or hasattr(self._looking, "set")):
             if keys.input_method_takes(self.get_focus(), event):
                 return True             # what was being composed abandoned
-            self._stop()                # Escape stops an answer, as Stop does
+            self._stop()                # Escape stops an answer or a lookup, as Stop does
             return True
         if alt and event.keyval in (Gdk.KEY_Left, Gdk.KEY_Right) and self._lookup:
             self._turn_page(-1 if event.keyval == Gdk.KEY_Left else 1)
@@ -2580,30 +2625,11 @@ class ChatWindow(Gtk.Window):
         """A button per dictionary, its own icon where it has one (Lingvo's .bmp), its
         initials where not, its name and description on hover. Pressed is shown; released is hidden
         from this conversation's lookups and from what its questions are sent with."""
-        from gi.repository import GdkPixbuf
         bar = self.dictionary_bar = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE, column_spacing=2,
                           row_spacing=2, max_children_per_line=60, homogeneous=False)
         bar.get_style_context().add_class("dictionary-bar")
-        for path, name, icon, about in listed:
-            button = Gtk.ToggleButton(active=True)
-            button.set_relief(Gtk.ReliefStyle.NONE)
-            button.set_tooltip_text(f"{name}\n\n{about}" if about else name)
-            self._dictionary_buttons[path] = button
-            button.get_style_context().add_class("dictionary-toggle")
-            picture = None
-            if icon:
-                try:
-                    picture = Gtk.Image.new_from_pixbuf(
-                        GdkPixbuf.Pixbuf.new_from_file_at_scale(icon, -1, 20, True))
-                except Exception:
-                    picture = None
-            if picture is None:
-                picture = Gtk.Label(label=dictionary_initials(name))
-                picture.get_style_context().add_class("dictionary-initials")
-            button.add(picture)
-            button.connect("toggled", self._on_dictionary_toggled, path, name)
-            bar.add(button)
+        self._show_dictionaries(listed)
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         frame.set_margin_start(10)
         frame.set_margin_end(10)
@@ -2612,16 +2638,85 @@ class ChatWindow(Gtk.Window):
         frame.pack_start(bar, False, False, 0)
         return frame
 
-    def _refresh_dictionary_notes(self):
+    def _show_dictionaries(self, listed, number=None):
+        """A button for each of `listed` - (path, name, its icon as a GdkPixbuf or None,
+        about), as _listed makes them - that the bar has not yet, and each one's hover
+        text as `listed` has it. `number`: which listing this is; one older than the
+        newest shown changes nothing, coming after it."""
+        if number is not None:
+            if number < self._listed_number:
+                return
+            self._listed_number = number
+        for path, name, pixbuf, about in listed:
+            button = self._dictionary_buttons.get(path)
+            if button is None:
+                button = Gtk.ToggleButton(active=True)
+                button.set_relief(Gtk.ReliefStyle.NONE)
+                self._dictionary_buttons[path] = button
+                button.get_style_context().add_class("dictionary-toggle")
+                if pixbuf is not None:
+                    picture = Gtk.Image.new_from_pixbuf(pixbuf)
+                else:
+                    picture = Gtk.Label(label=dictionary_initials(name))
+                    picture.get_style_context().add_class("dictionary-initials")
+                button.add(picture)
+                button.connect("toggled", self._on_dictionary_toggled, path, name)
+                self.dictionary_bar.add(button)
+                button.show_all()
+                if path in self._hidden_dictionaries:
+                    button.set_active(False)
+            button.set_tooltip_text(f"{name}\n\n{about}" if about else name)
+
+    def _listed(self):
+        """The enabled dictionaries for the bar - on a thread of its own, never the main
+        loop: the listing looks through the dictionaries folder, opening what has
+        changed, and reads each one's icon (Lingvo's .bmp), any of which may be on a
+        share that has gone."""
+        from gi.repository import GdkPixbuf
+        listed = []
+        for path, name, icon, about in self._dictionary_list():
+            pixbuf = None
+            if icon:
+                try:
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon, -1, 20, True)
+                except Exception:  # noqa: BLE001 - its initials stand in for it
+                    pixbuf = None
+            listed.append((path, name, pixbuf, about))
+        return listed
+
+    def _list_dictionaries(self):
+        """Fill the bar - or bring its hover texts up to date - from _listed, on a thread
+        of its own, and say so if the folder does not answer (disk.SHARE_SECONDS)."""
+        from .. import offloop
+        self._listings = getattr(self, "_listings", 0) + 1
+        number = self._listings
+
+        def shown(listed):
+            if not self._destroyed:
+                self._show_dictionaries(listed, number)
+
+        def failed(error):
+            if self._destroyed or number < self._listed_number:
+                return
+            self.status.set_text(f"The dictionaries could not be listed: "
+                                 f"{errors.describe(error)}")
+
+        offloop.run(self._listed, shown, failed, what="The dictionaries folder",
+                    name="da-assistant-dictionaries")
+
+    def _refresh_dictionary_notes(self, listed=None):
         """Each button's hover text as the dictionaries now are. The bar is made before
         the window's first lookup, which is what finds a dictionary that cannot be read,
-        so a reason the status line pointed to was not on its button yet."""
-        if self._dictionary_list is None or not self._dictionary_buttons:
+        so a reason the status line pointed to was not on its button yet. `listed`: as
+        the lookup's own thread listed them, just after it; else they are listed again,
+        off the main loop."""
+        if self._dictionary_list is None:
             return
-        for path, name, _icon, about in self._dictionary_list():
-            button = self._dictionary_buttons.get(path)
-            if button is not None:
-                button.set_tooltip_text(f"{name}\n\n{about}" if about else name)
+        if listed is None:
+            self._list_dictionaries()
+            return
+        self._listings = getattr(self, "_listings", 0) + 1
+        self._show_dictionaries(listed, self._listings)
 
     def _on_dictionary_toggled(self, button, path, name):
         self._show_dictionary(path, name, button.get_active())
@@ -2886,6 +2981,7 @@ class ChatWindow(Gtk.Window):
         its own time; _stale() discards whatever it reports afterwards.
         """
         if self._cancel is None:
+            self._stop_lookup()             # a dictionary lookup's, if one is under way
             return
         self._cancel.set()
         self._on_stream_done(None)

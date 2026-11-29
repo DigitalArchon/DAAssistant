@@ -21,8 +21,9 @@ import threading
 import time
 import unicodedata
 import zlib
+from contextlib import contextmanager
 
-from .. import errors, paths
+from .. import disk, errors, paths
 from . import markup
 from .dictzip import DictzipError
 from .dsl import DSL, inside, spellings
@@ -55,6 +56,42 @@ MAX_ROWS = 100 * MAX_ENTRIES
 # Library._discover): a change within a moment of the last may leave it with the same
 # modification time - kept to a tick of the clock, and on a FAT drive to two seconds.
 SETTLED_NS = 2 * 10 ** 9
+# How long a dictionary that could not be opened or indexed for a reason not its files'
+# - a share gone for a moment, a disk full - is left before it is tried again. It was
+# left for the rest of the run.
+RETRY_SECONDS = 60
+# How long a lookup waits for the dictionaries opened (a moment's work, unless the
+# share they are on has gone), and for an index another window's lookup is building -
+# which takes a quarter of a minute for 2 GB of dictionaries - before it says so. A
+# lookup stopped (Stop, Escape) stops waiting at once.
+READERS_SECONDS = disk.SHARE_SECONDS
+INDEX_SECONDS = 300
+
+
+class Stopped(Exception):
+    """The lookup was stopped: nothing it found is wanted."""
+
+
+class Busy(OSError):
+    """The dictionaries are held by a lookup that has not finished."""
+
+
+@contextmanager
+def _holding(lock, cancel=None, seconds=READERS_SECONDS, busy="The dictionaries"):
+    """`lock`, waited for `seconds` at most, and not at all once `cancel` is set (Stopped):
+    no lookup waits behind another for good - one stuck reading a share that has gone
+    held the lock that every lookup and every window's bar of dictionaries took."""
+    deadline = time.monotonic() + seconds
+    while not lock.acquire(timeout=0.25):
+        if cancel is not None and cancel.is_set():
+            raise Stopped()
+        if time.monotonic() >= deadline:
+            raise Busy(f"{busy} did not answer in {seconds:g} seconds: a lookup before "
+                       f"this one has not finished")
+    try:
+        yield
+    finally:
+        lock.release()
 
 # What text copied from a web page or a PDF has where a dictionary has the plain
 # character: typographic apostrophes, quotation marks and dashes.
@@ -320,6 +357,9 @@ class Library:
         # itself): about() for listing(), which every lookup asks for again. Forgotten
         # whenever the folder is looked in again.
         self._abouts = {}
+        # path -> time.monotonic() it could not be opened, for a reason not its files'
+        # (an OSError): tried again RETRY_SECONDS on (_open).
+        self._failed_at = {}
 
     # ---- the index --------------------------------------------------------
 
@@ -400,6 +440,13 @@ class Library:
     def folder(self):
         return os.path.expanduser(getattr(self.config, "dictionaries_dir", "") or "")
 
+    def answers(self):
+        """Raise disk.ShareGone if the dictionaries folder is on a network share that does
+        not answer in disk.SHARE_SECONDS - asked by a process that can be ended, before
+        anything here looks there, so that a share that has gone holds no thread of the
+        app's (and no lock with it) for good."""
+        disk.answers(self.folder())
+
     def _discover(self):
         """discover(), but looked in again only once Settings names another folder, or
         once something in it has come, gone or been renamed: once one of the folders
@@ -420,13 +467,14 @@ class Library:
         self._abouts = {}
         return found
 
-    def _all(self):
+    def _all(self, cancel=None):
         """Every dictionary in the folder that opens, in the user's order - the ones
         Settings has placed, as placed, then the rest by name - as (dictionary, the
         signature of its files when it was opened)."""
+        self.answers()
         found = []
         for kind, path in self._discover():
-            dictionary, opened_as = self._open(kind, path)
+            dictionary, opened_as = self._open(kind, path, cancel)
             if not isinstance(dictionary, Exception):
                 found.append((dictionary, opened_as))
         order = {path: i for i, path in
@@ -461,7 +509,7 @@ class Library:
             out.append((d.path, d.name, d.icon, about))
         return out
 
-    def _open(self, kind, path):
+    def _open(self, kind, path, cancel=None):
         """(the dictionary at `path`, or the error opening it; the signature of its
         files when it was opened).
 
@@ -472,14 +520,19 @@ class Library:
         the old one: its entries garbled, zlib errors, the old name. So a reader whose
         files are no longer as they were when it opened them is opened again. A file
         that would not open is tried again once it changes, or once a file appears or
-        goes beside it - a StarDict's missing .dict, say.
+        goes beside it - a StarDict's missing .dict, say - or, for a reason not its
+        files' (an OSError: a share gone for a moment), RETRY_SECONDS on.
         """
-        with self._readers_lock:
+        with _holding(self._readers_lock, cancel, busy="The dictionaries folder"):
             cached = self._opened.get(path)
             if cached is not None:
                 dictionary, opened_as = cached
                 if isinstance(dictionary, Exception):
                     now = _signature([path, os.path.dirname(path)])
+                    failed_at = self._failed_at.get(path)
+                    if failed_at is not None and \
+                            time.monotonic() - failed_at >= RETRY_SECONDS:
+                        now = None          # not the files' fault: tried again
                 else:
                     now = signature(dictionary)
                 if now == opened_as:
@@ -489,18 +542,23 @@ class Library:
                 opened_as = signature(dictionary)
             except Exception as e:      # a broken file must not stop the others
                 dictionary, opened_as = e, _signature([path, os.path.dirname(path)])
+            if isinstance(dictionary, OSError):
+                self._failed_at[path] = time.monotonic()
+            else:
+                self._failed_at.pop(path, None)
             self._opened[path] = (dictionary, opened_as)
             return dictionary, opened_as
 
     def enabled(self):
         return [d for d, _opened_as in self._enabled()]
 
-    def _enabled(self):
+    def _enabled(self, cancel=None):
         """The enabled dictionaries, as _all() gives them."""
         disabled = set(getattr(self.config, "dictionaries_disabled", None) or [])
-        return [(d, opened_as) for d, opened_as in self._all() if d.path not in disabled]
+        return [(d, opened_as) for d, opened_as in self._all(cancel)
+                if d.path not in disabled]
 
-    def _ensure(self, dictionary, sig, status=None, position=None):
+    def _ensure(self, dictionary, sig, status=None, position=None, cancel=None):
         """The dictionary's id in the index, building its rows if they are stale - or
         None if they could not be built from its files as they are.
 
@@ -523,8 +581,9 @@ class Library:
                 self._problems[dictionary.path] = (sig, problem, failed)
             return None if failed else ident
         known = self._problems.get(dictionary.path)
-        if known and known[0] == sig and known[2]:
-            return None                 # failed this run, for a reason not its files'
+        if known and known[0] == sig and known[2] and (
+                len(known) < 4 or time.monotonic() - known[3] < RETRY_SECONDS):
+            return None                 # failed just now, for a reason not its files'
         if status:
             status(f"Indexing {dictionary.name}{position or ''}… (once only)")
         try:
@@ -543,6 +602,8 @@ class Library:
                                      else [headword]):
                         batch.append((ident, fold(spelling), spelling, offset, size))
                     if len(batch) >= 20000:
+                        if cancel is not None and cancel.is_set():
+                            raise Stopped()     # the index as it was: rolled back
                         db.executemany("INSERT INTO headwords VALUES (?, ?, ?, ?, ?)",
                                        batch)
                         count += len(batch)
@@ -574,24 +635,30 @@ class Library:
 
     def _problem(self, dictionary, sig, what, failed):
         """Remember what went wrong indexing `dictionary`, and say so in the error log -
-        the window's bar says so too, on its button."""
-        self._problems[dictionary.path] = (sig, what, failed)
+        the window's bar says so too, on its button. When, for a failure not its files'
+        to be tried again RETRY_SECONDS on (_ensure)."""
+        self._problems[dictionary.path] = (sig, what, failed, time.monotonic())
         line = (f"[dictionaries] {dictionary.path}: "
                 f"{'not indexed' if failed else 'indexed in part'}: {what}")
         print(line)
         errors.record(line)
 
-    def prepare(self, status=None):
+    def prepare(self, status=None, cancel=None):
         """Index whatever needs it; [(dictionary, id)] of everything usable. An index
-        that cannot be read raises, for look_up() to begin a new one."""
-        with self._index_lock:
+        that cannot be read raises, for look_up() to begin a new one; a lookup stopped
+        (`cancel`) raises Stopped."""
+        with _holding(self._index_lock, cancel, INDEX_SECONDS, "The dictionaries' index"):
             self._forget_gone(self._connection())
-            dictionaries = self._enabled()
+            dictionaries = self._enabled(cancel)
             ready = []
             for number, (dictionary, opened_as) in enumerate(dictionaries, 1):
+                if cancel is not None and cancel.is_set():
+                    raise Stopped()
                 try:
                     ident = self._ensure(dictionary, opened_as, status,
-                                         f" ({number} of {len(dictionaries)})")
+                                         f" ({number} of {len(dictionaries)})", cancel)
+                except Stopped:
+                    raise
                 except Exception as e:
                     if _unreadable(e):
                         raise
@@ -680,25 +747,33 @@ class Library:
                 break
         return out
 
-    def look_up(self, word, status=None):
+    def look_up(self, word, status=None, cancel=None):
         """Everything the enabled dictionaries say about `word`.
 
         {"word", "found": the form that matched (the word itself, or a stem of it),
          "results": [{"dictionary", "entries": [{"headword", "html", "text"}]}],
          "suggestions": [headword...] when nothing matched}
+
+        `cancel`, a threading.Event: once set, the lookup stops where it is - between one
+        batch of an index and the next, or waiting for another lookup - and raises
+        Stopped. A folder on a network share that does not answer raises
+        disk.ShareGone, before anything here waits on it.
         """
         word = " ".join((word or "").split())
-        with self._index_lock:
+        self.answers()
+        with _holding(self._index_lock, cancel, INDEX_SECONDS, "The dictionaries' index"):
             try:
-                return self._look_up(word, status)
+                return self._look_up(word, status, cancel)
             except sqlite3.DatabaseError as e:
                 if not _unreadable(e):
                     raise
                 self._set_aside(e)
-            return self._look_up(word, status)
+            return self._look_up(word, status, cancel)
 
-    def _look_up(self, word, status):
-        ready = self.prepare(status)
+    def _look_up(self, word, status, cancel=None):
+        ready = self.prepare(status, cancel)
+        if cancel is not None and cancel.is_set():
+            raise Stopped()
         if status:
             status(f"Looking up “{word}”…")
         results = self._gather(ready, [fold(word)], word)

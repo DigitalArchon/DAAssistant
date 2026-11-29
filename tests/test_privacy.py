@@ -1910,6 +1910,21 @@ class StrictAttestation(TempConfig):
         self.send(server, session, "and then")
         self.assertEqual(self.attestations_asked(server), 2)
 
+    def test_a_request_takes_its_own_receipt_and_no_other(self):
+        """A request stopped while its reply was checked, and the one sent after it,
+        each took the newest receipt: the other's, when its reply came first."""
+        import threading
+        server = GpusTied(tied="statement", signature_status=500)
+        session = self.session(server)
+        session.ensure(TEXT)
+        stopped, next_one = threading.Event(), threading.Event()
+        session.check_reply(TEXT, "chatcmpl-1", request=stopped)
+        mine = session.check_reply(TEXT, "chatcmpl-2", request=next_one)
+        self.assertIs(session.pop_receipt(next_one), mine)
+        self.assertIsNone(session.pop_receipt(next_one), "taken once")
+        self.assertIsNotNone(session.pop_receipt(stopped))
+        self.assertIsNone(session.pop_receipt(stopped))
+
     def test_after_a_reply_left_unsigned_the_next_send_attests_again(self):
         server = GpusTied(tied="statement", signature_status=500)
         session = self.session(server)
@@ -2568,8 +2583,10 @@ class RecordingClient:
         self.calls.append({"model": model, "web_search": web_search, "privacy": privacy})
         if privacy is not None:
             privacy.note_sent(model)
+            # Tagged with the request, as LLMClient._private_call tags it.
             privacy.check_reply(model, "chatcmpl-1",
-                                body_hash=stream_hash(FakeNanoGpt().stream()))
+                                body_hash=stream_hash(FakeNanoGpt().stream()),
+                                request=cancel)
         if on_delta:
             on_delta("ok", "ok")
         return "ok"

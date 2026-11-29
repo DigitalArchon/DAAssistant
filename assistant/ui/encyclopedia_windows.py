@@ -485,7 +485,7 @@ class AskEncyclopediaWindow(ChatWindow):
             return {}
         finally:
             if self.privacy is not None:
-                self.privacy.pop_receipt()
+                self.privacy.pop_receipt(cancel)        # this call's own, no other's
         return read_json(reply)
 
     def _gather(self, prepared, cancel, status, private_kwargs):

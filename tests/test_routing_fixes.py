@@ -419,7 +419,7 @@ class TheChatWindowAfterSettings(unittest.TestCase):
             state, detail = privacy_module.FAILED, "signed by another key"
 
         class Session:
-            def pop_receipt(self):
+            def pop_receipt(self, request=None):
                 return Receipt()
 
         window = self.window(Scripted(), [{"role": "user", "content": "q"}])

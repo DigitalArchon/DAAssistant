@@ -2233,7 +2233,7 @@ class ChatWindow(Gtk.Window):
                     if privacy is not None:
                         # The transcription was a reply too: if its check failed,
                         # the question built from it says so.
-                        read = privacy.pop_receipt()
+                        read = privacy.pop_receipt(cancel)
                         if read is not None and read.state == privacy_module.FAILED:
                             GLib.idle_add(self._badge_question, (
                                 "⚠ Transcription · check failed", "bad",
@@ -2262,7 +2262,7 @@ class ChatWindow(Gtk.Window):
                     if cancel.is_set():
                         GLib.idle_add(self._on_stream_done, None, cancel)
                         return
-                    self._note_reading_receipt(privacy, "Image reading")
+                    self._note_reading_receipt(privacy, "Image reading", cancel)
                     if not reading:
                         raise LLMError("The vision model returned nothing about the image",
                                        model=reader)
@@ -2282,7 +2282,8 @@ class ChatWindow(Gtk.Window):
                         if cancel.is_set():
                             GLib.idle_add(self._on_stream_done, None, cancel)
                             return
-                        self._note_reading_receipt(privacy, f"Reading of {picture['name']}")
+                        self._note_reading_receipt(privacy, f"Reading of {picture['name']}",
+                                                   cancel)
                         if not text:
                             raise LLMError(f"The vision model returned nothing about "
                                            f"{picture['name']}", model=reader)
@@ -2322,19 +2323,23 @@ class ChatWindow(Gtk.Window):
                               self._failure(stage, None, model, errors.describe(e)),
                               cancel)
             else:
-                receipt = privacy.pop_receipt() if privacy is not None else None
+                # This request's own, and none if it was stopped: a stopped request took
+                # the newest receipt - the next request's, when its reply came first.
+                receipt = (privacy.pop_receipt(cancel)
+                           if privacy is not None and not cancel.is_set() else None)
                 GLib.idle_add(self._on_stream_done, result, cancel, receipt, model,
                               payload)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _note_reading_receipt(self, privacy, what):
+    def _note_reading_receipt(self, privacy, what, request=None):
         """A private reading of a picture was a reply too, and what the answer is given
         to work from: if its check failed, the question says so, as it does for the
-        first request's transcription. Called from the worker."""
+        first request's transcription. Called from the worker; `request`, the request's
+        cancel Event, whose own receipt it is (PrivacySession.pop_receipt)."""
         if privacy is None:
             return
-        read = privacy.pop_receipt()
+        read = privacy.pop_receipt(request)
         if read is not None and read.state == privacy_module.FAILED:
             GLib.idle_add(self._badge_question, (
                 f"⚠ {what} · check failed", "bad", read.detail))

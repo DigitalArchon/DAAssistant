@@ -1266,10 +1266,12 @@ class LLMClient:
         # And who ran a TEE/ reply's model, where Settings > Privacy asks for it: read at
         # each reply, as SealedLore reads it, so that switching it off stops the lookups
         # at once, in conversations already open too (privacy.TeeClient.served_by).
+        # Tagged with this request (its cancel), so that it is this request's to take
+        # (pop_receipt), and no other's.
         privacy.check_reply(model, result["id"],
                             name_upstream=bool(getattr(self.config, "tee_name_upstreams",
                                                        False)),
-                            **record)
+                            request=cancel, **record)
         return self._ending(result["text"].strip(), result["finish_reason"], model,
                             payload.get("max_tokens"), result["done"], result["error"])
 

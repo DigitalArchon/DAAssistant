@@ -711,6 +711,10 @@ def shortfall_tips(attestation):
     return tips
 
 
+# The most receipts a session keeps that nobody has taken (PrivacySession.check_reply).
+RECEIPTS_KEPT = 64
+
+
 @dataclass
 class Receipt:
     """What was checked about one reply."""
@@ -2543,7 +2547,7 @@ class PrivacySession:
                      known is None or known.detail != attestation.detail)
 
     def check_reply(self, model, response_id, receipt_id=None, body_hash=None, route=None,
-                    name_upstream=False, sent_at=None):
+                    name_upstream=False, sent_at=None, request=None):
         """Record and return what can be said about one reply. `receipt_id`, `body_hash`
         and `route` are what a TEE reply's stream said of itself: the receipt id and
         route nano-gpt's headers named, and the hash of every byte it carried
@@ -2560,7 +2564,12 @@ class PrivacySession:
         every mode. With strict attestation, so does one that proved less than a
         verified one where the attested keys were to sign it (_signs): a record that
         could not be read, or whose text could not be compared. Not refused for good:
-        once the enclave attests well again, the conversation carries on."""
+        once the enclave attests well again, the conversation carries on.
+
+        `request`: what the request is known by - its cancel Event, say - for the one who
+        made it to take this receipt back (pop_receipt), and nobody else: a request
+        stopped while its reply was checked, and one sent after it, each took the other's
+        newest receipt."""
         if kind_of(model) == E2EE:
             receipt = Receipt(model, E2EE, SEALED,
                               "decrypted here; only the attested enclave could have "
@@ -2583,7 +2592,9 @@ class PrivacySession:
                                                        sent_at=sent_at)
                 receipt = Receipt(model, TEE, state, detail, upstream=upstream)
         with self._lock:
-            self._receipts.append(receipt)
+            self._receipts.append((request, receipt))
+            # Those of requests stopped before they took theirs are not kept for good.
+            del self._receipts[:-RECEIPTS_KEPT]
             signs = _signs(self.attestations.get(model), receipt_id)
             if receipt.state == FAILED or (self.strict and signs
                                            and receipt.state in (UNCHECKED, SIGNED)):
@@ -2592,10 +2603,15 @@ class PrivacySession:
         self._emit("receipt", model, receipt)
         return receipt
 
-    def pop_receipt(self):
-        """The newest reply's receipt, taken so it is not read twice. None if none."""
+    def pop_receipt(self, request=None):
+        """The newest reply's receipt, taken so it is not read twice. None if none.
+        `request`: the newest of that request's own (check_reply), and None when it has
+        none - never another request's."""
         with self._lock:
-            return self._receipts.pop() if self._receipts else None
+            for index in range(len(self._receipts) - 1, -1, -1):
+                if request is None or self._receipts[index][0] is request:
+                    return self._receipts.pop(index)[1]
+            return None
 
     # ---- what to show ---------------------------------------------------------------
 

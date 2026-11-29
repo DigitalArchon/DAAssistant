@@ -343,6 +343,55 @@ class AnImportStuckOnTheDvd(unittest.TestCase):
         self.assertEqual(replaced, [])
         self.assertIsNone(made.importing)
 
+    def test_one_stopped_says_nothing_more_once_its_thread_comes_back(self):
+        """Stopped while it was asking whether the DVD's copy answers, it was let go of
+        at once - and ten seconds on, as that question ended, it said "Encyclopedia
+        import failed: … did not answer" all the same (seen live)."""
+        import types
+
+        from assistant import disk
+        from assistant.reference import encyclopedia as module
+        from assistant.ui.dialogs import SettingsDialog
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        config = Config(os.path.join(root, "c.json"))
+        config.encyclopedia_enabled = True
+        config.encyclopedia_dir = root
+        made = module.Encyclopedia(types.SimpleNamespace(encyclopedia_dir=root),
+                                   data_dir=os.path.join(root, "data"))
+        said = []
+
+        def asked(path, timeout=disk.SHARE_SECONDS):
+            release.wait(20)                    # the share's question, still running
+            raise disk.ShareGone(path, timeout)
+
+        dialog = SettingsDialog(None, config, type("C", (), {"config": config}),
+                                encyclopedia=made,
+                                notify=lambda message, urgency="low": said.append(message))
+        self.addCleanup(dialog.destroy)
+        with mock.patch.object(module.disk, "answers", side_effect=asked):
+            dialog._on_import(None)
+            self.assertTrue(support.pump(lambda: made._stop is not None, 5))
+            dialog._on_stop_import(None)
+            self.assertIsNone(made.importing, "the Import button is the user's again")
+            release.set()
+            support.pump(lambda: False, 1)
+        self.assertEqual(said, [], "an import stopped says nothing more")
+
+
+class ALateAnswer(unittest.TestCase):
+    def test_is_said_as_what_happened_not_as_the_apps_own_fault(self):
+        """offloop.Late was a plain Exception, and errors.describe said it as "something
+        went wrong inside the app (Late); the details are in errors.log" - a share that
+        had gone, in the Look up window, Settings and the encyclopedia (seen live)."""
+        from assistant import errors, offloop
+        late = offloop.Late(10, "The dictionaries folder")
+        self.assertIsInstance(late, OSError)
+        self.assertEqual(errors.describe(late),
+                         "The dictionaries folder did not answer in 10 seconds")
+
 
 
 class TinfoilsClientIsNotImportedOnTheMainLoop(unittest.TestCase):

@@ -1126,6 +1126,7 @@ class Assistant:
                    system=prompts.lookup_system(self.config.default_language),
                    privacy=privacy, lookup=self.dictionaries.look_up,
                    dictionary_list=self.dictionaries.listing,
+                   lookup_share=self.dictionaries.answers,
                    lookup_word=word or self._word_from_clipboard())
 
     def _encyclopedia_ready(self):

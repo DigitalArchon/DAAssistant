@@ -18,8 +18,14 @@ from gi.repository import GLib
 from .disk import SHARE_SECONDS
 
 
-class Late(Exception):
-    """The work did not answer in its time; what it does later is let go of."""
+class Late(TimeoutError):
+    """The work did not answer in its time; what it does later is let go of.
+
+    A TimeoutError, and so an OSError: what it says is what happened, and errors.describe
+    says it as it is. As a plain Exception it was said as "something went wrong inside
+    the app (Late); the details are in errors.log" - a share that had gone, said as the
+    app's own fault, and pointed at a log that held nothing of it (seen live: the Look up
+    window's bar, Settings' list of dictionaries, an encyclopedia article)."""
 
     def __init__(self, seconds, what=""):
         super().__init__((f"{what} " if what else "")

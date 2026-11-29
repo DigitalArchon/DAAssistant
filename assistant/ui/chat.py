@@ -372,7 +372,8 @@ class ChatWindow(Gtk.Window):
     def __init__(self, app, title, conversation, image_base64=None, first_model=None,
                  image_first=True, autostart=False, web_search=None, preflight=None,
                  system=None, privacy=None, screenshot=None, lookup=None,
-                 lookup_word=None, encyclopedia=None, dictionary_list=None):
+                 lookup_word=None, encyclopedia=None, dictionary_list=None,
+                 lookup_share=None):
         """A conversation: its first request, then the user's.
 
         The first request goes to `first_model` when the operation names one (OCR: the
@@ -400,7 +401,9 @@ class ChatWindow(Gtk.Window):
         `lookup_word` is looked up as soon as the window opens. `dictionary_list()`
         gives [(path, name, icon)] for the bar of dictionaries under the header, where
         each can be switched off for this conversation: hidden from every lookup in it,
-        and from what the model is given.
+        and from what the model is given. `lookup_share()` (Library.answers) raises
+        disk.ShareGone when the dictionaries' folder is on a share that does not answer:
+        asked again while a lookup runs (_watch_lookup).
 
         `encyclopedia` (reference.encyclopedia.Encyclopedia) serves enc:// - the
         encyclopedia's pictures - to the view. The encyclopedia windows are subclasses
@@ -482,6 +485,7 @@ class ChatWindow(Gtk.Window):
         self._after_load = None             # the redraw asked for meanwhile: page, full
         self._pending_js = []
         self._lookup = lookup
+        self._lookup_share = lookup_share
         self._encyclopedia = encyclopedia
         # False, or the threading.Event a dictionary lookup under way stops by (Stop,
         # Escape); True while the encyclopedia's own search runs (its window's).
@@ -2433,6 +2437,57 @@ class ChatWindow(Gtk.Window):
                 GLib.idle_add(self._on_looked_up, found, None, add, cancel, listed)
 
         threading.Thread(target=worker, daemon=True, name="da-assistant-lookup").start()
+        self._watch_lookup(cancel)
+
+    # How long a lookup runs before the dictionaries' share is asked again whether it
+    # answers, and again after each answer, for as long as the lookup runs.
+    LOOKUP_RECHECK_SECONDS = 5
+
+    def _watch_lookup(self, cancel):
+        """Ask the dictionaries' folder again whether it answers (`lookup_share`, the
+        Library's answers: a process of its own, disk.SHARE_SECONDS at most, off the
+        main loop) while the lookup under way runs, LOOKUP_RECHECK_SECONDS apart. One
+        that does not answer ends the lookup as Stop does, and says so.
+
+        The lookup asks the share once as it begins, but a share can go after that, and
+        a client can answer that question from what it holds of the folder while the
+        server has gone: seen live on a CIFS mount cut a few seconds before, where the
+        lookup then waited in open() on a dictionary's file - "Looking up…" for minutes,
+        and never that the share had gone. A local folder is never asked (disk.answers)."""
+        from .. import disk, offloop
+        answers = self._lookup_share
+        if answers is None:
+            return
+        asking = []
+
+        def current():
+            return not self._destroyed and cancel is self._looking and not cancel.is_set()
+
+        def answered(_none):
+            asking.clear()
+
+        def gone(error):
+            asking.clear()
+            if not current() or not isinstance(error, (disk.ShareGone, offloop.Late)):
+                return
+            cancel.set()                    # what the lookup brings later is let go of
+            self._looking = False
+            if self._cancel is None:
+                self.stop_button.hide()
+            errors.record(f"Dictionary lookup ended, the folder not answering: {error!r}")
+            self.status.set_text(f"Lookup failed: {errors.describe(error)}")
+
+        def check():
+            if not current():
+                return False
+            if not asking:
+                asking.append(offloop.run(answers, answered, gone,
+                                          seconds=disk.SHARE_SECONDS + 5,
+                                          what="The dictionaries folder",
+                                          name="da-assistant-lookup-share"))
+            return True
+
+        GLib.timeout_add(int(self.LOOKUP_RECHECK_SECONDS * 1000), check)
 
     def _stop_lookup(self):
         """Stop the dictionary lookup under way: the window is the user's again now."""

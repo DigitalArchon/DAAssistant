@@ -2854,6 +2854,51 @@ class AFolderThatDoesNotAnswer(unittest.TestCase):
         finally:
             window.destroy()
 
+    def _stuck_window(self, share):
+        """A Look up window whose lookup got past its own question of the share - which
+        the client answered from what it held - and then waited on it, deaf to Stop, as
+        one did in open() on a dictionary's file on a CIFS mount cut a moment before
+        (seen live). `share` stands for Library.answers."""
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+
+        def lookup(word, status=None, cancel=None):
+            hold.wait(20)
+            return {"word": word, "found": word, "results": [], "suggestions": [],
+                    "dictionaries": 1, "unusable": []}
+
+        patch = mock.patch.object(chat.ChatWindow, "LOOKUP_RECHECK_SECONDS", 0.2)
+        patch.start()
+        self.addCleanup(patch.stop)
+        window = chat.ChatWindow(StubApp(self.config, self.client), "Look up", [],
+                                 web_search=False, lookup=lookup, lookup_share=share,
+                                 lookup_word="glorp")
+        self.addCleanup(window.destroy)
+        self.addCleanup(hold.set)
+        return window
+
+    def test_a_share_gone_once_the_lookup_was_under_way_is_said_within_its_time(self):
+        from assistant import disk
+
+        def share():
+            raise disk.ShareGone(self.config.dictionaries_dir)
+
+        window = self._stuck_window(share)
+        self.assertTrue(window._looking)
+        self.assertTrue(self._run_until(lambda: not window._looking, timeout=5),
+                        "the lookup still waits on a share that has gone")
+        said = window.status.get_text()
+        self.assertTrue(said.startswith("Lookup failed: "), said)
+        self.assertIn("did not answer", said)
+        self.assertFalse(window.stop_button.get_visible())
+
+    def test_a_share_that_answers_leaves_a_long_lookup_to_run(self):
+        asked = []
+        window = self._stuck_window(lambda: asked.append(1))
+        self.assertTrue(self._run_until(lambda: len(asked) >= 2, timeout=5))
+        self.assertTrue(window._looking)
+        self.assertTrue(window.status.get_text().startswith("Looking up"))
+
     def test_an_index_being_built_stops_between_batches(self):
         cancel = threading.Event()
         big = os.path.join(self.config.dictionaries_dir, "made-up.dsl")

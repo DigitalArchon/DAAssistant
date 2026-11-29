@@ -1888,12 +1888,19 @@ class SettingsDialog(Gtk.Dialog):
             self.encyclopedia_status.set_text("Choose the DVD's data folder first")
             return
         encyclopedia, notify = self.encyclopedia, self.notify
+        # Set by Stop (stop_import): an import stopped is over for the user, who has the
+        # Import button back. What it says once its thread comes back - a share's
+        # question still running at Stop, ended ten seconds on - was said all the same:
+        # "Encyclopedia import failed: … did not answer", well after the Stop.
+        stopped = threading.Event()
 
         def worker():
             try:
-                meta = encyclopedia.import_from(folder)
+                meta = encyclopedia.import_from(folder, cancel=stopped)
             except Exception as e:
                 errors.record(f"Encyclopedia import failed: {e!r}")
+                if stopped.is_set():
+                    return                  # stopped: nothing more is said of it
                 GLib.idle_add(notify, f"Encyclopedia import failed: {errors.describe(e)}",
                               "normal")
             else:

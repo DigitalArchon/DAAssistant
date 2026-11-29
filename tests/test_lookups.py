@@ -195,7 +195,8 @@ class TheAppOpensAWindowOfItsOwn(Configured):
             def __init__(stub):
                 stub.config = self.config
                 stub._reader = None
-                stub.dictionaries = types.SimpleNamespace(look_up=None, listing=list)
+                stub.dictionaries = types.SimpleNamespace(look_up=None, listing=list,
+                                                          answers=lambda: None)
                 stub.encyclopedia = object()
 
             def _answer_role(stub):

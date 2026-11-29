@@ -739,6 +739,45 @@ class FittingTheScreen(unittest.TestCase):
                 self.assertIsNone(recentguard._hyprland_place(mock.Mock()))
         self.assertEqual(recentguard._deepest('{"a": "[[[", "b": [[1], {"c": "\\""}]}'), 3)
 
+    def test_a_compositor_trickling_its_answer_is_given_up_on_in_its_time(self):
+        """Each read of the socket had half a second, but the answer, up to 4 MB, had no
+        limit as a whole: one byte every few tenths of a second held the chooser, on the
+        main loop, as long as the compositor liked."""
+        import socket
+        import threading
+        runtime = tempfile.mkdtemp(dir="/tmp")         # a socket's path must be short
+        self.addCleanup(shutil.rmtree, runtime, True)
+        os.makedirs(os.path.join(runtime, "hypr", "abc_1"))
+        path = os.path.join(runtime, "hypr", "abc_1", ".socket.sock")
+        listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listening.bind(path)
+        listening.listen(1)
+        stop = threading.Event()
+
+        def trickle():
+            connection, _ = listening.accept()
+            with connection:
+                connection.recv(100)
+                while not stop.wait(0.2):
+                    try:
+                        connection.sendall(b" ")
+                    except OSError:
+                        return
+
+        server = threading.Thread(target=trickle, daemon=True)
+        server.start()
+        env = {"XDG_RUNTIME_DIR": runtime, "HYPRLAND_INSTANCE_SIGNATURE": "abc_1"}
+        try:
+            with mock.patch.dict(os.environ, env):
+                started = time.monotonic()
+                self.assertIsNone(recentguard._hyprland_place(mock.Mock()))
+                self.assertLess(time.monotonic() - started,
+                                recentguard.HYPRLAND_SECONDS + 1)
+        finally:
+            stop.set()
+            server.join(5)
+            listening.close()
+
     def test_fit_on_hyprland_holds_the_chooser_to_the_room_around_its_parent(self):
         window = mock.Mock()
         window.get_default_size.return_value = (-1, -1)

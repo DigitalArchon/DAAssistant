@@ -350,9 +350,12 @@ class TheRequestsItMakes(unittest.TestCase):
     def test_the_global_shortcuts_session_is_asked_for_dumpable_at_every_step(self):
         portal = hotkeys.PortalHotkeys(lambda name: None, {"ocr_only": "<Control>1"})
         bus = self.Bus(self)
-        with mock.patch.object(portal, "_connect", return_value=bus):
+        with mock.patch.object(portal, "_connect", side_effect=lambda then: then(bus)):
             portal.start()
         self.assertEqual(bus.sent, [("CreateSession", True)])
+        # Asked without waiting on the main loop: open until the portal answers.
+        self.assertTrue(self.opened())
+        bus.answer()
         self.assertEqual(self.calls, [1, 0])
         portal.session_handle = "/org/freedesktop/portal/desktop/session/1_42/t"
         portal._bind()
@@ -405,14 +408,24 @@ class TheRequestsItMakes(unittest.TestCase):
 
     def test_registering_its_name_with_the_portal_is_asked_dumpable(self):
         bus = self.Bus(self)
-        with mock.patch("gi.repository.Gio.DBusConnection.new_for_address_sync",
-                        return_value=bus), \
+        connected = []
+
+        def new_for_address(_address, _flags, _observer, _cancellable, callback):
+            callback(None, "made")              # made, as GDBus would say once it is
+
+        with mock.patch("gi.repository.Gio.DBusConnection.new_for_address",
+                        side_effect=new_for_address), \
+                mock.patch("gi.repository.Gio.DBusConnection.new_for_address_finish",
+                           return_value=bus), \
                 mock.patch("gi.repository.Gio.dbus_address_get_for_bus_sync",
                            return_value="unix:path=/nowhere"), \
                 mock.patch.object(hotkeys.keybindings, "app_entry"):
-            hotkeys.PortalHotkeys(lambda name: None, {})._connect()
+            hotkeys.PortalHotkeys(lambda name: None, {})._connect(connected.append)
         self.assertEqual(bus.sent, [("Register", True)])
+        self.assertTrue(self.opened(), "until the portal has answered")
+        bus.answer()
         self.assertEqual(self.calls, [1, 0])
+        self.assertEqual(connected, [bus], "the session is asked for once registered")
 
     def test_a_request_that_could_not_go_closes_the_window(self):
         portal = hotkeys.PortalHotkeys(lambda name: None, {})

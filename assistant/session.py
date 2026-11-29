@@ -10,9 +10,10 @@ from environment variables alone.
 import os
 import shutil
 import subprocess
+import threading
 import time
 
-from . import hostenv
+from . import hostenv, procs
 
 X11 = "x11"
 WAYLAND = "wayland"
@@ -66,28 +67,96 @@ def desktop():
     return UNKNOWN
 
 
+# How long gdbus is given to answer a probe.
+PROBE_SECONDS = 5
+# How long the main loop waits for a probe it starts: the app's windows answer nothing
+# while it does. A portal that is there answers in a few milliseconds; one still
+# starting at login is asked again (PROBE_RETRY), and the shortcuts set up again once it
+# answers (hotkeys.HotkeyManager._recheck). Anywhere else - --probe, a worker - the
+# probe is waited for whole.
+WAIT_SECONDS = 2.0
+# Set by --probe, which has no windows to keep answering: every probe waited for whole.
+patient = False
+
+
 def _dbus_introspect(dest, path):
     try:
-        out = subprocess.run(["gdbus", "introspect", "--session", "--dest", dest,
-                              "--object-path", path],
-                             capture_output=True, text=True, timeout=5,
-                             env=hostenv.host_env())
+        out = procs.run(["gdbus", "introspect", "--session", "--dest", dest,
+                         "--object-path", path], capture_output=True, text=True,
+                        timeout=PROBE_SECONDS, stdin=subprocess.DEVNULL,
+                        env=hostenv.host_env())
         return out.stdout if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
 
 
+class _Question:
+    """Something asked of the session bus, by a program of its own (gdbus), on a thread
+    of its own: one at a time, never one waiting behind another."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.asking = None              # the Event of the ask under way
+        self.answered = False
+        self.answer = None              # its answer, until taken
+
+
+def _patience():
+    if patient or threading.current_thread() is not threading.main_thread():
+        return PROBE_SECONDS + procs.END_SECONDS + 1
+    return WAIT_SECONDS
+
+
+def _asked(question, ask, wait=None):
+    """ask()'s answer: from the ask under way or just ended, or one begun now and waited
+    for `wait` seconds at most (_patience) - None while it has not answered. A caller
+    that finds an ask under way does not wait for it: the main loop waited 5 s for each
+    probe, every 10 s while the portal did not answer, and once for each of several
+    things asked in turn."""
+    with question.lock:
+        if question.answered:
+            question.answered = False
+            return question.answer
+        started = question.asking is None
+        if started:
+            asking = question.asking = threading.Event()
+
+            def thread():
+                try:
+                    answer = ask()
+                except Exception as e:  # noqa: BLE001 - no answer, said once
+                    print(f"[session] a probe failed: {e!r}")
+                    answer = ""
+                with question.lock:
+                    question.answer, question.answered = answer, True
+                    question.asking = None
+                asking.set()
+
+            threading.Thread(target=thread, daemon=True, name="da-assistant-probe").start()
+        else:
+            asking = question.asking
+    if started:
+        asking.wait(_patience() if wait is None else wait)
+    with question.lock:
+        if question.answered:
+            question.answered = False
+            return question.answer
+    return None
+
+
 # Seconds a probe of the portal that got no answer is believed for, before the portal
 # is asked again.
 PROBE_RETRY = 10.0
+_PORTAL = _Question()
 
 _portal_xml = None          # the portal's introspection, once it has answered
 _portal_names = None        # the interfaces in it
 _portal_unanswered = None   # time.monotonic() of the last probe that got no answer
 
 
-def _portal_introspection():
-    """The running xdg-desktop-portal's introspection, or "" while it does not answer.
+def _portal_introspection(wait=None):
+    """The running xdg-desktop-portal's introspection, or "" while it does not answer
+    (or has not yet: see _asked, which `wait` is given to).
 
     Kept once it has answered, for the rest of the run - and not when it has not. Asked
     at login, the portal may still be starting, and gdbus gives up after 5 s: that "" was
@@ -98,10 +167,14 @@ def _portal_introspection():
     if _portal_xml is not None:
         return _portal_xml
     if _portal_unanswered is not None and \
-            time.monotonic() - _portal_unanswered < PROBE_RETRY:
+            time.monotonic() - _portal_unanswered < PROBE_RETRY \
+            and _PORTAL.asking is None and not _PORTAL.answered:
         return ""
-    xml = _dbus_introspect("org.freedesktop.portal.Desktop",
-                           "/org/freedesktop/portal/desktop")
+    xml = _asked(_PORTAL, lambda: _dbus_introspect("org.freedesktop.portal.Desktop",
+                                                   "/org/freedesktop/portal/desktop"),
+                 wait)
+    if xml is None:
+        return ""                       # asked, and not answered yet
     if not xml:
         _portal_unanswered = time.monotonic()
         return ""
@@ -114,10 +187,11 @@ def _portal_introspection():
     return xml
 
 
-def portal_answered():
+def portal_answered(wait=None):
     """Whether the portal has answered a probe this run: until it has, what
-    portal_has says is only "not yet", and may change."""
-    _portal_introspection()
+    portal_has says is only "not yet", and may change. `wait` 0: a probe is begun if
+    one is due, and not waited for - for a timer that asks again until it answers."""
+    _portal_introspection(wait)
     return _portal_xml is not None
 
 
@@ -138,6 +212,7 @@ def portal_has(interface):
 
 
 _backends = {}              # portal backend name -> whether it was running
+_backend_questions = {}     # portal backend name -> its _Question
 
 
 def portal_backend_running(name):
@@ -148,17 +223,21 @@ def portal_backend_running(name):
     if name in _backends:
         return _backends[name]
     answered = portal_answered()
-    try:
-        out = subprocess.run(["gdbus", "call", "--session",
+
+    def ask():
+        try:
+            return procs.run(["gdbus", "call", "--session",
                               "--dest", "org.freedesktop.DBus",
                               "--object-path", "/org/freedesktop/DBus", "--method",
                               "org.freedesktop.DBus.NameHasOwner",
                               f"org.freedesktop.impl.portal.desktop.{name}"],
-                             capture_output=True, text=True, timeout=5,
-                             env=hostenv.host_env())
-    except (OSError, subprocess.SubprocessError):
-        return False
-    if out.returncode != 0:
+                             capture_output=True, text=True, timeout=PROBE_SECONDS,
+                             stdin=subprocess.DEVNULL, env=hostenv.host_env())
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    out = _asked(_backend_questions.setdefault(name, _Question()), ask)
+    if out is None or out.returncode != 0:
         return False
     running = "true" in out.stdout
     if running or answered:
@@ -186,8 +265,30 @@ def portal_version(interface):
     return None
 
 
+_CINNAMON = _Question()
+_cinnamon = None            # whether Cinnamon's D-Bus answered, once it has
+_cinnamon_unanswered = None
+
+
 def has_cinnamon_screenshot():
-    return "org.Cinnamon" in _dbus_introspect("org.Cinnamon", "/org/Cinnamon")
+    """Whether Cinnamon's own D-Bus is there, for its Screenshot: asked as the portal is
+    (_asked), and kept once it has said so; a "no" is asked again PROBE_RETRY on. It was
+    asked at every start and every Diagnostics, 5 s each time, on the main loop."""
+    global _cinnamon, _cinnamon_unanswered
+    if _cinnamon:
+        return True
+    if _cinnamon_unanswered is not None and \
+            time.monotonic() - _cinnamon_unanswered < PROBE_RETRY \
+            and _CINNAMON.asking is None and not _CINNAMON.answered:
+        return False
+    xml = _asked(_CINNAMON, lambda: _dbus_introspect("org.Cinnamon", "/org/Cinnamon"))
+    if xml is None:
+        return False
+    if "org.Cinnamon" in xml:
+        _cinnamon = True
+        return True
+    _cinnamon_unanswered = time.monotonic()
+    return False
 
 
 def available_tools():

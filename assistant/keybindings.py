@@ -40,7 +40,7 @@ import zlib
 
 from gi.repository import GLib
 
-from . import atomic, hostenv, safejson, shortcuts
+from . import atomic, hostenv, procs, safejson, shortcuts
 
 PREFIX = "da-assistant"
 NAME = "DA Assistant"
@@ -55,6 +55,11 @@ LUA_END = "-- --- end DA Assistant hotkeys ---"
 _LINE = re.compile(r"[^\n]*\n|[^\n]+")
 
 
+# How long a host program is given: gsettings, hyprctl and the rest answer at once, and
+# one that does not is ended (procs.run), not waited for after.
+HOST_SECONDS = 10
+
+
 def run_host(args):
     """Run a host program - gsettings, kwriteconfig6, hyprctl - as the desktop would:
     with the environment the app was started with, not the AppImage's. (returncode,
@@ -62,8 +67,8 @@ def run_host(args):
     says that on stderr and nothing on stdout, so stdout alone made every refusal a
     bare "failed". 127 when it is not installed."""
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=15,
-                              env=hostenv.host_env())
+        done = procs.run(args, capture_output=True, text=True, timeout=HOST_SECONDS,
+                         stdin=subprocess.DEVNULL, env=hostenv.host_env())
     except FileNotFoundError:
         return 127, ""
     except (OSError, subprocess.SubprocessError) as e:

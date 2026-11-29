@@ -28,6 +28,7 @@ NumLock on.
 """
 
 import re
+import threading
 
 from . import gtkcompat  # noqa: F401  (pins GI versions)
 from gi.repository import GLib
@@ -387,6 +388,8 @@ class PortalHotkeys:
     # Restarting reuses the process id, and the portal will not export a second session
     # at a path it is still holding the first one on.
     _sessions = 0
+    _stopped = False
+    _cancellable = None
 
     def __init__(self, dispatch, wanted, on_change=None, labels=None):
         self.dispatch = dispatch
@@ -442,36 +445,88 @@ class PortalHotkeys:
             handler)
         self._subs.append(sub)
 
-    def _connect(self):
-        """A session bus connection of this session's own, registered as APP_ID."""
+    def _connect(self, then):
+        """A session bus connection of this session's own, registered as APP_ID: then(bus)
+        once it is, or then(None) when there is none. Nothing here waits on the main
+        loop: the connection is made, and the portal asked, each with its answer read
+        when it comes - CreateSession was asked with D-Bus's own 25 s limit, and
+        Register with 5 s, every time the shortcuts were set up."""
         from gi.repository import Gio
+        cancellable = self._cancellable = Gio.Cancellable()
         address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
-        bus = Gio.DBusConnection.new_for_address_sync(
+
+        def connected(_source, result):
+            try:
+                bus = Gio.DBusConnection.new_for_address_finish(result)
+            except GLib.Error as e:
+                if not cancellable.is_cancelled():
+                    print(f"[hotkeys] no connection for the portal: {e.message}")
+                    then(None)
+                return
+            if cancellable.is_cancelled():
+                bus.close(None, None, None)         # stopped meanwhile
+                return
+            self._register(bus, then)
+
+        Gio.DBusConnection.new_for_address(
             address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
-            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, cancellable,
+            connected)
+
+    def _register(self, bus, then):
+        from gi.repository import Gio
         try:
             keybindings.app_entry()
         except OSError as e:
             print(f"[hotkeys] no .desktop entry for the portal: {e}")
+        # Dumpable while the portal answers: it refuses a process that is not
+        # (coredumps.py), and knows this connection from then on.
+        answered = coredumps.asking_the_portal()
+        cancellable = getattr(self, "_cancellable", None)
+
+        def registered(connection, result):
+            answered()
+            try:
+                connection.call_finish(result)
+            except GLib.Error as e:
+                # Known already by its scope, or a portal from before the call (1.19):
+                # CreateSession says whether that is enough.
+                print(f"[hotkeys] portal registration as {APP_ID}: {e.message}")
+            if cancellable is not None and cancellable.is_cancelled():
+                connection.close(None, None, None)
+                return
+            then(connection)
+
         try:
-            # Dumpable while the portal answers: it refuses a process that is not
-            # (coredumps.py), and knows this connection from then on.
-            with coredumps.for_the_portal():
-                bus.call_sync("org.freedesktop.portal.Desktop",
-                              "/org/freedesktop/portal/desktop",
-                              "org.freedesktop.host.portal.Registry", "Register",
-                              GLib.Variant("(sa{sv})", (APP_ID, {})), None,
-                              Gio.DBusCallFlags.NONE, 5000, None)
-        except GLib.Error as e:
-            # Known already by its scope, or a portal from before the call (1.19):
-            # CreateSession says whether that is enough.
-            print(f"[hotkeys] portal registration as {APP_ID}: {e.message}")
-        return bus
+            bus.call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                     "org.freedesktop.host.portal.Registry", "Register",
+                     GLib.Variant("(sa{sv})", (APP_ID, {})), None,
+                     Gio.DBusCallFlags.NONE, REGISTER_TIMEOUT_MS, None, registered)
+        except Exception:
+            answered()
+            raise
 
     def start(self):
+        """Ask the portal for a session, and bind the shortcuts in it: all of it answered
+        after start() has returned (answered)."""
+        self._stopped = False
+        self._connect(self._create)
+        return True
+
+    def _refused(self, why):
+        self.failed = {action: why for action in self.wanted}
+        self.answered = True
+        self.on_change()
+
+    def _create(self, bus):
         from gi.repository import Gio
 
-        self.bus = self._connect()
+        if self._stopped:
+            return
+        if bus is None:
+            self._refused("no connection to the portal")
+            return
+        self.bus = bus
         token = self._token()
 
         def created(code, results):
@@ -494,17 +549,20 @@ class PortalHotkeys:
 
         options = {"handle_token": GLib.Variant("s", token),
                    "session_handle_token": GLib.Variant("s", token)}
-        with coredumps.for_the_portal():
-            self.bus.call_sync(
-                "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                "org.freedesktop.portal.GlobalShortcuts", "CreateSession",
-                GLib.Variant("(a{sv})", (options,)), GLib.VariantType("(o)"),
-                Gio.DBusCallFlags.NONE, -1, None)
-        return True
 
-    def _ask(self, path, interface, method, parameters, reply_type=None):
+        def refused(error):
+            if not self._stopped:
+                self._refused(f"refused by the desktop ({error.message})")
+
+        self._ask("/org/freedesktop/portal/desktop",
+                  "org.freedesktop.portal.GlobalShortcuts", "CreateSession",
+                  GLib.Variant("(a{sv})", (options,)), GLib.VariantType("(o)"),
+                  failed=refused)
+
+    def _ask(self, path, interface, method, parameters, reply_type=None, failed=None):
         """One request of the portal's, not waited for: dumpable until it is answered
-        (coredumps.asking_the_portal), and what went wrong, if anything, said."""
+        (coredumps.asking_the_portal), and what went wrong, if anything, said - and
+        handed to failed(error), when given."""
         from gi.repository import Gio
         answered = coredumps.asking_the_portal()
 
@@ -516,11 +574,13 @@ class PortalHotkeys:
                 # Closed with it unanswered - stop() closes the connection - is no news.
                 if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CLOSED):
                     print(f"[hotkeys] the portal's {method}: {e.message}")
+                    if failed is not None:
+                        failed(e)
 
         try:
             self.bus.call("org.freedesktop.portal.Desktop", path, interface, method,
-                          parameters, reply_type, Gio.DBusCallFlags.NONE, -1, None,
-                          finished)
+                          parameters, reply_type, Gio.DBusCallFlags.NONE,
+                          REQUEST_TIMEOUT_MS, None, finished)
         except Exception:
             answered()
             raise
@@ -620,6 +680,10 @@ class PortalHotkeys:
                   GLib.Variant("(osa{sv})", (self.session_handle, "", {})))
 
     def stop(self):
+        self._stopped = True
+        cancellable = getattr(self, "_cancellable", None)
+        if cancellable is not None:
+            cancellable.cancel()            # a connection or a Register under way
         if self.bus is not None:
             for sub in self._subs:
                 self.bus.signal_unsubscribe(sub)
@@ -641,6 +705,11 @@ class PortalHotkeys:
 
 # How long what is queued on a connection that closes is given to go out.
 FLUSH_SECONDS = 1.0
+# How long the portal is given to answer Register, and any request of the session's
+# (its own Response signal, which comes after the user has answered the desktop's
+# dialog, is not limited: nothing waits for it).
+REGISTER_TIMEOUT_MS = 5000
+REQUEST_TIMEOUT_MS = 30000
 
 
 def _flush(bus, seconds=FLUSH_SECONDS):
@@ -734,9 +803,16 @@ class HotkeyManager:
         try:
             self._start()
         except Exception as e:
-            self.error = str(e) or type(e).__name__
-            print(f"[hotkeys] shortcuts not set up: {self.error}")
-            _log("The shortcuts could not be set up:")
+            self._failed(e)
+        if self._desktop_job is None:
+            self._changed()
+
+    def _failed(self, e):
+        self.error = str(e) or type(e).__name__
+        print(f"[hotkeys] shortcuts not set up: {self.error}")
+        _log("The shortcuts could not be set up:")
+
+    def _changed(self):
         try:
             self.on_change()
         except Exception:
@@ -750,6 +826,7 @@ class HotkeyManager:
         self.impl, self.problems, self.error = None, {}, None
         self._on_answer = []
         self._cancel_recheck()
+        self._let_desktop_go()
         self.mode, self.detail = choose(self.config)
         self.wanted = bindings(self.config) if self.mode != "off" else {}
         asked = (getattr(self.config, "hotkey_mode", None) or "auto").lower()
@@ -757,18 +834,14 @@ class HotkeyManager:
                 and not session.portal_answered():
             self._recheck_later()
         desktop = session.desktop()
-        if desktop == "kde":
-            try:
-                if keybindings.remove_kde_legacy(self.run):
-                    print("[hotkeys] removed the old install-hotkeys.sh launchers")
-            except OSError as e:
-                print(f"[hotkeys] old KDE launchers not removed: {e}")
         target = f"desktop:{desktop}" if self.mode == "desktop" else None
         # Cinnamon names from before 4.0 left in its list at an earlier start, for its
         # rebuild then, which can go now: see keybindings.GSettingsKeybindings.apply.
-        installed = getattr(self.config, "hotkeys_installed", None) or {}
+        installed = dict(getattr(self.config, "hotkeys_installed", None) or {})
         self._settled = bool(installed.get("unfinished"))
-        self._tidy(target, desktop)
+        previous = installed.get("mechanism")
+        if desktop == "kde" or (previous and previous != target) or self.mode == "desktop":
+            self._write_desktop(target, desktop, installed)
 
         if self.mode == "x11" and self.wanted:
             try:
@@ -786,8 +859,85 @@ class HotkeyManager:
             except Exception as e:
                 self.impl = None
                 self.mode, self.detail = "off", f"portal failed: {e}"
-        elif self.mode == "desktop":
-            self._install(target, desktop)
+
+    # How long the desktop's own keybindings are given to be read and written - by
+    # programs (gsettings, hyprctl) each ended at keybindings.HOST_SECONDS - before the
+    # shortcuts are said not to be set up, and what that work brings later let go of.
+    DESKTOP_SECONDS = 60
+    _desktop_job = None
+    _desktop_lock = threading.Lock()    # one writer of the desktop's keybindings at once
+
+    def _write_desktop(self, target, desktop, installed):
+        """Take out what an earlier mechanism wrote into the desktop, and write the
+        shortcuts into it (target), on a thread of its own: each step is a program -
+        gsettings once per schema and per custom shortcut, hyprctl twice - which ran on
+        the main loop at every start, 15 s each at most. How it went is taken in on the
+        main loop (_desktop_done), and said then (on_change, when_answered)."""
+        from . import offloop
+        wanted, named, settled = dict(self.wanted), labels(self.config), self._settled
+        launcher = keybindings.launcher()
+
+        def work():
+            with HotkeyManager._desktop_lock:
+                return self._desktop_work(target, desktop, installed, settled, wanted,
+                                          named, launcher)
+
+        def failed(error):
+            self._desktop_job = None
+            if isinstance(error, offloop.Late):
+                self.error = (f"the desktop's keybindings did not answer in "
+                              f"{self.DESKTOP_SECONDS} seconds")
+                print(f"[hotkeys] shortcuts not set up: {self.error}")
+            else:
+                try:
+                    raise error
+                except Exception as e:
+                    self._failed(e)
+            self._answered_now()
+
+        self._desktop_job = offloop.run(work, self._desktop_done, failed,
+                                        seconds=self.DESKTOP_SECONDS,
+                                        name="da-assistant-keybindings")
+
+    def _let_desktop_go(self):
+        """What a desktop job still under way brings is not taken in: the shortcuts are
+        being set up again, or stopped."""
+        if self._desktop_job is not None:
+            self._desktop_job.cancel()
+            self._desktop_job = None
+
+    def _desktop_work(self, target, desktop, installed, settled, wanted, named, launcher):
+        """_write_desktop's work, on its thread: (the records to keep, in turn, the keys
+        that clash, what went wrong). Reads nothing of the config and saves nothing:
+        the main loop does that with what this returns."""
+        records, problems, error = [], {}, None
+        if desktop == "kde":
+            try:
+                if keybindings.remove_kde_legacy(self.run):
+                    print("[hotkeys] removed the old install-hotkeys.sh launchers")
+            except OSError as e:
+                print(f"[hotkeys] old KDE launchers not removed: {e}")
+        installed = self._tidy(target, desktop, installed, settled, records)
+        if target is not None:
+            error = self._install(target, desktop, installed, settled, wanted, named,
+                                  launcher, records, problems)
+        return records, problems, error
+
+    def _desktop_done(self, outcome):
+        self._desktop_job = None
+        records, problems, error = outcome
+        for record in records:
+            self._record(record)
+        if self.mode == "desktop":
+            self.problems, self.error = problems, error
+        self._answered_now()
+
+    def _answered_now(self):
+        self._changed()
+        if self.answered() and self._on_answer:
+            waiting, self._on_answer = self._on_answer, []
+            for callback in waiting:
+                callback()
 
     def _record(self, value):
         self.config.hotkeys_installed = value
@@ -796,13 +946,13 @@ class HotkeyManager:
         except OSError as e:
             print(f"[hotkeys] could not record the desktop's shortcuts: {e}")
 
-    def _tidy(self, target, desktop):
+    def _tidy(self, target, desktop, installed, settled, records):
         """Take out what an earlier mechanism wrote into the desktop, if that is not
-        what is about to be written now."""
-        installed = getattr(self.config, "hotkeys_installed", None) or {}
+        what is about to be written now. What the record is then: added to `records`,
+        for the main loop to keep, and returned."""
         previous = installed.get("mechanism")
         if not previous or previous == target:
-            return
+            return installed
         names = action_names()
         if previous == "legacy":
             # The old script's, written for whichever desktop this was.
@@ -811,16 +961,19 @@ class HotkeyManager:
             found = keybindings.writer(previous.split(":", 1)[1], self.run)
         try:
             if found is not None:
-                found.remove(names, self._settled)
+                found.remove(names, settled)
         except (OSError, ValueError) as e:
             print(f"[hotkeys] earlier shortcuts not removed: {e}")
-            return
+            return installed
         if getattr(found, "unfinished", False):
-            self._record(dict(installed, unfinished=True))  # done at the next start
-            return
-        self._record({})
+            installed = dict(installed, unfinished=True)    # done at the next start
+        else:
+            installed = {}
+        records.append(installed)
+        return installed
 
-    def _install(self, target, desktop):
+    def _install(self, target, desktop, installed, settled, wanted, named, launcher,
+                 records, problems):
         """Write the shortcuts into the desktop - only when they, where the launcher is,
         what they are called or where they go changed since they were last written.
 
@@ -833,42 +986,41 @@ class HotkeyManager:
         would fire both, and on Sway ours, last in the file, would silently replace the
         user's own. It is a problem instead, said as an X11 grab's "taken by another
         program" is. The record holds what was written, so a key that clashed is looked
-        at again at every start, and written once it is free."""
+        at again at every start, and written once it is free. On _write_desktop's
+        thread: the record goes into `records`, the clashes into `problems`, and what
+        went wrong writing is returned."""
         found = keybindings.writer(desktop, self.run)
-        named = labels(self.config)
-        self.problems = self._clashes(found)
-        bind = {action: key for action, key in self.wanted.items()
-                if action not in self.problems}
+        problems.update(self._clashes(found, wanted))
+        bind = {action: key for action, key in wanted.items() if action not in problems}
         record = {"mechanism": target, "bindings": bind,
-                  "launcher": keybindings.launcher(), "into": found.describe(),
+                  "launcher": launcher, "into": found.describe(),
                   "labels": {action: named[action] for action in bind}}
-        installed = getattr(self.config, "hotkeys_installed", None) or {}
         if installed == record:
-            return
+            return None
         if not bind and not installed:
             # No shortcut to write and none of the app's in the desktop: nothing to do,
             # and nothing to record. Recording it saved config.json - and with it every
             # setting at its default, settings nobody had chosen - at the first start of
             # every session whose desktop takes the shortcuts (Hyprland, Sway, Cinnamon,
             # GNOME before 48), before anything was set up.
-            return
+            return None
         try:
-            found.apply(bind, named, action_names(), self._settled)
+            found.apply(bind, named, action_names(), settled)
         except (OSError, ValueError) as e:
-            self.error = str(e)
-            return
+            return str(e)
         # Left unfinished, the record differs from the next start's, which finishes.
-        self._record(dict(record, unfinished=True) if getattr(found, "unfinished", False)
-                     else record)
+        records.append(dict(record, unfinished=True)
+                       if getattr(found, "unfinished", False) else record)
+        return None
 
-    def _clashes(self, found):
+    def _clashes(self, found, wanted):
         """{action: what has its key already} in the desktop `found` writes into. Only
         advice: whatever goes wrong in finding out is logged, and nothing clashes."""
         check = getattr(found, "clashes", None)
-        if check is None or not self.wanted:
+        if check is None or not wanted:
             return {}
         try:
-            return dict(check(self.wanted))
+            return dict(check(wanted))
         except (OSError, ValueError) as e:
             print(f"[hotkeys] the desktop's own shortcuts could not be read: {e}")
         except Exception:
@@ -888,7 +1040,10 @@ class HotkeyManager:
     def answered(self):
         """Whether how the shortcuts went is known. Not yet, where the portal binds them,
         until the desktop has answered - which it does after start() has returned, and
-        after the user has answered its dialog, if it shows one."""
+        after the user has answered its dialog, if it shows one - nor while the desktop's
+        own keybindings are being written (_write_desktop)."""
+        if self._desktop_job is not None:
+            return False
         return not (self.mode == "portal" and self.impl is not None
                     and not self.impl.answered)
 
@@ -941,7 +1096,8 @@ class HotkeyManager:
         is asked again (session.PROBE_RETRY), and this looks for its answer, every
         RECHECK_SECONDS for a while. A timeout callback."""
         from . import session
-        if session.portal_answered():
+        # Not waited for: a probe begun now is read at the next look (session._asked).
+        if session.portal_answered(wait=0):
             self._recheck_source = None
             if choose(self.config)[0] != self.mode:
                 print("[hotkeys] the portal has answered: shortcuts set up again")
@@ -960,6 +1116,8 @@ class HotkeyManager:
             return None
         if self.mode == "portal":
             return (self.impl.triggers.get(action) or None) if self.impl else None
+        if self.mode == "desktop" and self._desktop_job is not None:
+            return None                 # being written
         if self.mode in ("x11", "desktop") and not self.error:
             return shortcuts.label(self.wanted[action])
         return None
@@ -986,6 +1144,7 @@ class HotkeyManager:
 
     def stop(self):
         self._cancel_recheck()
+        self._let_desktop_go()
         if self.impl is not None:
             self.impl.stop()
             self.impl = None

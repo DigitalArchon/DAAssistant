@@ -52,6 +52,8 @@ def probe():
     from . import session
     from .capture import CaptureManager
 
+    session.patient = True          # no windows to keep answering: every probe whole
+
     print(session.summary())
     manager = CaptureManager()
     chain = manager.describe_chain()

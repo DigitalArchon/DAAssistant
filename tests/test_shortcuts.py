@@ -26,6 +26,10 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 from assistant import hotkeys, keybindings, session, shortcuts
 from assistant.config import Config
 
+# The desktop's keybindings are written on a thread of their own: this one's start()
+# waits for them (support.settled_manager).
+SettledManager = support.settled_manager()
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -1275,7 +1279,7 @@ class Autostart(TempDir):
 
 class Manager(TempDir):
     def manager(self, config, host):
-        return hotkeys.HotkeyManager(config, lambda action: None, run=host)
+        return SettledManager(config, lambda action: None, run=host)
 
     def test_desktop_bindings_are_written_once_and_recorded(self):
         config = self.config()
@@ -1484,7 +1488,7 @@ class Manager(TempDir):
                             mock.patch.object(keybindings, "writer",
                                               return_value=Raising(failure)), \
                             mock.patch("assistant.errors.record") as record:
-                        manager = hotkeys.HotkeyManager(
+                        manager = SettledManager(
                             config, lambda action: None,
                             on_change=lambda: changed.append(True), run=FakeHost())
                         manager.start()                         # does not raise
@@ -1774,7 +1778,7 @@ class CapturingABoundKey(TempDir):
         self.fired = []
         config = self.config()
         config.hotkeys = {"ocr_only": self.KEY}
-        manager = hotkeys.HotkeyManager(config, self.fired.append, run=FakeHost())
+        manager = SettledManager(config, self.fired.append, run=FakeHost())
         manager.mode, manager.wanted = mode, {"ocr_only": self.KEY}
         return manager
 
@@ -2017,11 +2021,11 @@ class HyprlandLuaConfig(TempDir):
         config.hotkeys = {"ocr_only": "<Control><Shift>5"}
         host = FakeHost()
         with Patched(session_of(desktop="hyprland")):
-            hotkeys.HotkeyManager(config, lambda action: None, run=host).start()
+            SettledManager(config, lambda action: None, run=host).start()
             self.assertIn("--action=ocr_only", self.read(conf))
             lua = self.put("hyprland.lua", self.OMARCHY)
             host.calls.clear()
-            manager = hotkeys.HotkeyManager(config, lambda action: None, run=host)
+            manager = SettledManager(config, lambda action: None, run=host)
             manager.start()
             self.assertIsNone(manager.error)
             self.assertIn("hyprland.lua, each running DA Assistant", manager.describe())
@@ -2034,7 +2038,7 @@ class HyprlandLuaConfig(TempDir):
             manager.start()                                     # written: not again
             self.assertEqual(host.writes(), [])
             config.hotkey_mode = "off"                          # and taken out of both
-            hotkeys.HotkeyManager(config, lambda action: None, run=host).start()
+            SettledManager(config, lambda action: None, run=host).start()
         self.assertEqual(self.read(lua), self.OMARCHY)
         self.assertEqual(self.read(conf), "bind = SUPER, Q, exec, kitty\n")
 
@@ -2144,7 +2148,7 @@ class TheDesktopsOwnKeys(TempDir):
         config.hotkeys = {"ocr_only": "<Control><Shift>5",
                           "query_text": "<Control><Shift>3"}
         with Patched(session_of(desktop="gnome")):
-            manager = hotkeys.HotkeyManager(config, lambda action: None, run=host)
+            manager = SettledManager(config, lambda action: None, run=host)
             manager.start()
             self.assertEqual(manager.mode, "desktop")
             self.assertEqual(manager.problems,
@@ -2203,7 +2207,7 @@ class TheDesktopsOwnKeys(TempDir):
         host = Unreadable()
         with Patched(session_of(desktop="gnome")), \
                 mock.patch("assistant.errors.record") as record:
-            manager = hotkeys.HotkeyManager(config, lambda action: None, run=host)
+            manager = SettledManager(config, lambda action: None, run=host)
             manager.start()
         self.assertIsNone(manager.error)
         self.assertEqual(manager.problems, {})
@@ -2314,7 +2318,7 @@ class TheUsersOwnConfig(TempDir):
                           "look_up_word": "<Control><Shift>F6"}
         with Patched(session_of(desktop="sway")), \
                 mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.dir}):
-            manager = hotkeys.HotkeyManager(config, lambda action: None, run=FakeHost())
+            manager = SettledManager(config, lambda action: None, run=FakeHost())
             manager.start()
         self.assertEqual(set(manager.problems), {"ocr_only", "query_image", "look_up_word"})
         self.assertIn("line 2 of", manager.problems["ocr_only"])
@@ -2523,7 +2527,7 @@ class ThePortalsAnswerIsSaid(TempDir):
         app.config = config
         app.notices = []
         app.notify = lambda message, urgency="low": app.notices.append(message)
-        app.hotkeys = hotkeys.HotkeyManager(config, lambda action: None, run=FakeHost())
+        app.hotkeys = SettledManager(config, lambda action: None, run=FakeHost())
         with Patched(session_of(desktop=desktop, portal=True)), \
                 mock.patch.object(hotkeys.PortalHotkeys, "start", return_value=True):
             app.hotkeys.start()
@@ -2581,7 +2585,7 @@ class APortalStillStarting(TempDir):
         config = self.config()
         config.hotkeys = {"ocr_only": "<Control><Shift>5"}
         host = FakeHost()
-        manager = hotkeys.HotkeyManager(config, lambda action: None, run=host)
+        manager = SettledManager(config, lambda action: None, run=host)
         self.addCleanup(manager.stop)
         with Patched(session_of(desktop="gnome", portal=False, answered=False)):
             manager.start()
@@ -2598,7 +2602,7 @@ class APortalStillStarting(TempDir):
     def test_a_portal_that_never_answers_is_given_up_on(self):
         config = self.config()
         config.hotkeys = {"ocr_only": "<Control><Shift>5"}
-        manager = hotkeys.HotkeyManager(config, lambda action: None, run=FakeHost())
+        manager = SettledManager(config, lambda action: None, run=FakeHost())
         self.addCleanup(manager.stop)
         with Patched(session_of(desktop="gnome", answered=False)), \
                 mock.patch.object(hotkeys.HotkeyManager, "RECHECKS", 2):
@@ -2612,7 +2616,7 @@ class APortalStillStarting(TempDir):
         config.hotkeys = {"ocr_only": "<Control><Shift>5"}
         with Patched(session_of(desktop="cinnamon", kind="x11", answered=False)), \
                 mock.patch.object(hotkeys.X11Hotkeys, "start", return_value=[]):
-            manager = hotkeys.HotkeyManager(config, lambda action: None, run=FakeHost())
+            manager = SettledManager(config, lambda action: None, run=FakeHost())
             manager.start()
         self.assertEqual(manager.mode, "x11")
         self.assertIsNone(manager._recheck_source)

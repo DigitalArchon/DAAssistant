@@ -53,3 +53,34 @@ def _offline(url, **_kwargs):
 
 
 _models._get = _models._post = _offline
+
+
+def pump(until, seconds=5.0):
+    """Turn the main loop until `until()` is true, for `seconds` at most: whether it is.
+    For what the app now hands back to the main loop from a thread of its own
+    (offloop.py)."""
+    import time
+
+    from gi.repository import GLib
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + seconds
+    while not until():
+        if time.monotonic() >= deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.005)
+    return True
+
+
+def settled_manager():
+    """hotkeys.HotkeyManager, whose start() waits - turning the main loop - for the
+    desktop's own keybindings to be written, which is done on a thread of its own
+    (HotkeyManager._write_desktop), so that a test can read how it went at once."""
+    from assistant import hotkeys
+
+    class Settled(hotkeys.HotkeyManager):
+        def start(self):
+            super().start()
+            pump(lambda: self._desktop_job is None, 20)
+
+    return Settled

@@ -358,7 +358,7 @@ class PortalsThatPickNoRegion(unittest.TestCase):
         self.addCleanup(session._backends.update, saved)
         self.addCleanup(session._backends.clear)
         session._backends.clear()
-        with mock.patch.object(session.subprocess, "run",
+        with mock.patch.object(session.procs, "run",
                                return_value=answered([], stdout="(true,)\n")) as run, \
                 mock.patch.object(session, "portal_answered", return_value=True):
             self.assertTrue(session.portal_backend_running("wlr"))
@@ -367,7 +367,7 @@ class PortalsThatPickNoRegion(unittest.TestCase):
         self.assertIn("org.freedesktop.impl.portal.desktop.wlr", run.call_args[0][0])
         # A "no" before the portal has answered may be "not yet": asked again.
         session._backends.clear()
-        with mock.patch.object(session.subprocess, "run",
+        with mock.patch.object(session.procs, "run",
                                return_value=answered([], stdout="(false,)\n")) as run, \
                 mock.patch.object(session, "portal_answered", return_value=False):
             self.assertFalse(session.portal_backend_running("wlr"))

@@ -22,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import support  # noqa: E402,F401  (the suite's own cache, before the app is imported)
+import support  # noqa: E402  (the suite's own cache, before the app is imported)
 
 from assistant import gtkcompat  # noqa: E402,F401
 from assistant import hotkeys, keybindings, procs, session  # noqa: E402
@@ -41,7 +41,7 @@ class AProgramThatDoesNotEnd(unittest.TestCase):
     def test_the_desktops_programs_are_run_so(self):
         with mock.patch.object(keybindings, "HOST_SECONDS", 0.5):
             started = time.monotonic()
-            code, said = keybindings.run_host(["sh", "-c", "sleep 6 & echo started"])
+            code, _said = keybindings.run_host(["sh", "-c", "sleep 6 & echo started"])
         self.assertLess(time.monotonic() - started, 0.5 + procs.END_SECONDS + 1.5)
         self.assertNotEqual(code, 0)
 
@@ -363,7 +363,8 @@ class TinfoilsClientIsNotImportedOnTheMainLoop(unittest.TestCase):
         self.assertIsNotNone(session)
 
     def test_the_app_begins_its_sessions_so_and_imports_it_beforehand(self):
-        from assistant import app as app_module, sealed
+        from assistant import app as app_module
+        from assistant import sealed
         assistant = app_module.Assistant.__new__(app_module.Assistant)
         assistant.config = mock.Mock(privacy_mode=True, private_text_model="private/x",
                                      private_premium_model="", private_vision_model="")

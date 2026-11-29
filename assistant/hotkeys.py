@@ -891,7 +891,7 @@ class HotkeyManager:
             else:
                 try:
                     raise error
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - logged, as start()'s own are
                     self._failed(e)
             self._answered_now()
 

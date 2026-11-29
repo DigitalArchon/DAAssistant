@@ -1799,6 +1799,14 @@ class SettingsDialog(Gtk.Dialog):
             "films stay where they are and are read from this folder.")
         self.import_button.connect("clicked", self._on_import)
         row.pack_start(self.import_button, False, False, 0)
+        # The import under way ended now - one stuck reading the DVD's copy on a share
+        # that has gone too, which is let go of (Encyclopedia.stop_import).
+        self.import_stop = Gtk.Button.new_with_label("Stop")
+        self.import_stop.set_tooltip_text("Stop the import: what it has built so far is "
+                                          "removed, and the import before it kept")
+        self.import_stop.set_no_show_all(True)
+        self.import_stop.connect("clicked", self._on_stop_import)
+        row.pack_start(self.import_stop, False, False, 0)
         section.pack_start(row, False, False, 0)
 
         self.import_progress = Gtk.ProgressBar(show_text=True)
@@ -1842,8 +1850,10 @@ class SettingsDialog(Gtk.Dialog):
         dialog = Gtk.FileChooserNative.new("Choose the encyclopedia DVD's data folder", self,
                                            Gtk.FileChooserAction.SELECT_FOLDER,
                                            "_Choose", "_Cancel")
-        current = os.path.expanduser(self.encyclopedia_dir.get_text().strip())
-        if os.path.isdir(current):
+        from .. import disk
+        # Not waited for on a share that has gone: the chooser looks at it as it opens.
+        current = disk.start_folder(self.encyclopedia_dir.get_text().strip())
+        if current:
             dialog.set_current_folder(current)
         # the folder chosen kept out of the desktop's recent files list (recentguard)
         if recentguard.run(dialog) == Gtk.ResponseType.ACCEPT:
@@ -1863,10 +1873,18 @@ class SettingsDialog(Gtk.Dialog):
                      "the assistant's folder")
         self.encyclopedia_status.set_markup(text + "</small>")
 
+    def _on_stop_import(self, _widget):
+        if self.encyclopedia is not None:
+            # A moment for it to end and remove what it built; let go of after that.
+            self.encyclopedia.stop_import(wait=1)
+
     def _on_import(self, _widget):
         import threading
+
+        from .. import disk
         folder = os.path.expanduser(self.encyclopedia_dir.get_text().strip())
-        if not os.path.isdir(folder):
+        # Not looked at here on a share, which may have gone: the import says so then.
+        if not folder or (not disk.remote(folder) and not os.path.isdir(folder)):
             self.encyclopedia_status.set_text("Choose the DVD's data folder first")
             return
         encyclopedia, notify = self.encyclopedia, self.notify
@@ -1890,6 +1908,7 @@ class SettingsDialog(Gtk.Dialog):
     def _watch_import(self):
         self.import_button.set_sensitive(False)
         self.import_progress.show()
+        self.import_stop.show()
 
         def tick():
             if self._closed:
@@ -1897,6 +1916,7 @@ class SettingsDialog(Gtk.Dialog):
             state = self.encyclopedia.importing
             if state is None:
                 self.import_progress.hide()
+                self.import_stop.hide()
                 self.import_button.set_sensitive(True)
                 self._show_encyclopedia_status()
                 return False
@@ -1911,8 +1931,9 @@ class SettingsDialog(Gtk.Dialog):
         dialog = Gtk.FileChooserNative.new("Choose your dictionaries folder", self,
                                            Gtk.FileChooserAction.SELECT_FOLDER,
                                            "_Choose", "_Cancel")
-        current = os.path.expanduser(self.dictionaries_dir.get_text().strip())
-        if os.path.isdir(current):
+        from .. import disk
+        current = disk.start_folder(self.dictionaries_dir.get_text().strip())
+        if current:
             dialog.set_current_folder(current)
         if recentguard.run(dialog) == Gtk.ResponseType.ACCEPT:
             self.dictionaries_dir.set_text(dialog.get_filename() or "")

@@ -39,7 +39,11 @@ SPAWNS_HOST_BINARIES = [
     ROOT / "assistant" / "keybindings.py",
 ]
 SUBPROCESS_SPAWN = re.compile(r"subprocess\.(run|Popen|call|check_call|check_output"
-                              r"|getoutput|getstatusoutput)")
+                              r"|getoutput|getstatusoutput)|procs\.run")
+# Spawns that are not of a host binary: procs.py's own Popen, which passes on the env its
+# callers give it (each held to the rule here), and disk.py's Python of the app's own,
+# asked whether a share answers with no environment at all (isolated, -I -S).
+NOT_HOST_SPAWNS = {("assistant/procs.py", "env"), ("assistant/disk.py", "{}")}
 OTHER_SPAWN = re.compile(r"os\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*)"
                          r"|GLib\.spawn\w*|Gio\.Subprocess(\.\w+)?")
 
@@ -150,8 +154,10 @@ class HostEnvironmentHandback(unittest.TestCase):
                               "test cannot hold to hostenv.host_env(): use subprocess")
                 if not SUBPROCESS_SPAWN.fullmatch(target):
                     continue
-                spawning.add(where.as_posix())
                 env = {kw.arg: ast.unparse(kw.value) for kw in node.keywords}.get("env")
+                if (where.as_posix(), env) in NOT_HOST_SPAWNS:
+                    continue
+                spawning.add(where.as_posix())
                 self.assertEqual(env, "hostenv.host_env()",
                                  f"{where}:{node.lineno} spawns a host binary without "
                                  f"env=hostenv.host_env()")

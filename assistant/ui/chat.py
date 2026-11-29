@@ -1831,39 +1831,51 @@ class ChatWindow(Gtk.Window):
         self.attach_files(paths)
         return True
 
+    # How long the main loop waits for a file to be read before it says it is reading
+    # it: a moment, from a local disk.
+    FILE_WAIT = 0.5
+
     def attach_files(self, paths):
         """Attach these files to the next message, one at a time: each picture opens in
         the black-out editor and is attached only when the user says so. A file that
-        cannot be attached is named on the status line, and the rest go ahead."""
+        cannot be attached is named on the status line, and the rest go ahead.
+
+        Each is read off the main loop (offloop.run): a file chosen may be on a share,
+        and one read there that had gone froze the app for good. One that has not been
+        read in disk.SHARE_SECONDS is not attached, and what is read of it later let go
+        of."""
+        from .. import offloop
         queue = [path for path in paths if path]
 
+        def refused(name, message):
+            self.status.set_text(f"Not attached: {message}" if name in message
+                                 else f"Not attached: {name}: {message}")
+
+        def read(path):
+            raw = attachments.read_file(path)
+            return raw, attachments.sniff_image(raw)
+
         def next_file():
-            while queue and not self._destroyed:
-                path = queue.pop(0)
-                name = os.path.basename(path)
-                try:
-                    raw = attachments.read_file(path)
-                    picture = attachments.sniff_image(raw)
-                    if picture is None:
+            if not queue or self._destroyed:
+                return
+            path = queue.pop(0)
+            name = os.path.basename(path)
+
+            def got(found):
+                if self._destroyed:
+                    return
+                raw, picture = found
+                if picture is None:
+                    try:
                         self._add_attachment(attachments.text_attachment(
                             name, attachments.decode_text(raw, name)))
-                        continue
-                except attachments.AttachmentError as e:
-                    message = str(e)
-                    self.status.set_text(f"Not attached: {message}" if name in message
-                                         else f"Not attached: {name}: {message}")
-                    continue
-                except Exception as e:
-                    # Not a refusal of attachments' own, and it must not cost the files
-                    # after it, as a ValueError from Pillow once did. Logged by its kind
-                    # alone: what it says can quote the file.
-                    errors.record(f"Attaching a file failed: {type(e).__name__}")
-                    self.status.set_text(f"Not attached: {name} could not be read, as a "
-                                         f"picture or as text")
-                    continue
+                    except attachments.AttachmentError as e:
+                        refused(name, str(e))
+                    next_file()
+                    return
                 image, photo = picture
 
-                def done(result, _boxes, name=name, photo=photo):
+                def done(result, _boxes):
                     if self._destroyed:
                         return
                     if result is None:
@@ -1874,7 +1886,25 @@ class ChatWindow(Gtk.Window):
                     next_file()
 
                 self._redact(image, done, name)
-                return
+
+            def failed(error):
+                if self._destroyed:
+                    return
+                if isinstance(error, (attachments.AttachmentError, offloop.Late)):
+                    refused(name, str(error))
+                else:
+                    # Not a refusal of attachments' own, and it must not cost the files
+                    # after it, as a ValueError from Pillow once did. Logged by its kind
+                    # alone: what it says can quote the file.
+                    errors.record(f"Attaching a file failed: {type(error).__name__}")
+                    self.status.set_text(f"Not attached: {name} could not be read, as a "
+                                         f"picture or as text")
+                next_file()
+
+            job = offloop.run(lambda: read(path), got, failed, what=name,
+                              wait=self.FILE_WAIT, name="da-assistant-attach")
+            if not job.over:
+                self.status.set_text(f"Reading {name}…")
 
         next_file()
 
@@ -3029,10 +3059,13 @@ class ChatWindow(Gtk.Window):
                                            Gtk.FileChooserAction.SAVE, "_Save", "_Cancel")
         dialog.set_do_overwrite_confirmation(True)
         dialog.set_current_name(name)
-        # Where the last file was saved, while the app runs; Documents before that.
-        folder = ChatWindow._last_save_folder or GLib.get_user_special_dir(
-            GLib.UserDirectory.DIRECTORY_DOCUMENTS)
-        if folder and os.path.isdir(folder):
+        # Where the last file was saved, while the app runs; Documents before that - not
+        # waited for on a share that has gone (disk.start_folder): the chooser looks at
+        # it as it opens, on the main loop.
+        from .. import disk
+        folder = disk.start_folder(ChatWindow._last_save_folder or GLib.get_user_special_dir(
+            GLib.UserDirectory.DIRECTORY_DOCUMENTS))
+        if folder:
             dialog.set_current_folder(folder)
         files = Gtk.FileFilter()
         files.set_name(kind)
@@ -3052,24 +3085,61 @@ class ChatWindow(Gtk.Window):
                                    "Markdown", "*.md", "text/markdown")
         if not path:
             return
-        # The screenshot goes beside the Markdown as a PNG it links to: a picture
-        # written into the text would be megabytes of base64 that many viewers drop.
-        picture = None
-        if self.screenshot:
-            picture = screenshot_beside(path, replacing=os.path.exists(path))
-        # Encoded before anything is opened, so that it cannot fail part way: open(path,
-        # "w") emptied a saved conversation being replaced, and then a reply with half
-        # a character in it raised, which left the file empty.
-        text = sound_text(self._markdown(picture and os.path.basename(picture)) + "\n")
-        try:
-            if picture:
-                write_whole(picture, self.screenshot)
-            write_whole(path, text.encode("utf-8"))
-        except OSError as e:
-            self.status.set_text(f"Not saved: {e.strerror or e}")
-            return
-        self.status.set_text(f"Saved to {os.path.basename(path)}"
-                             + (f" and {os.path.basename(picture)}" if picture else ""))
+        screenshot = self.screenshot
+
+        def where():
+            # The screenshot goes beside the Markdown as a PNG it links to: a picture
+            # written into the text would be megabytes of base64 that many viewers drop.
+            # Looked for beside the file, which may be on a share: off the main loop.
+            return (screenshot_beside(path, replacing=os.path.exists(path))
+                    if screenshot else None)
+
+        def write(picture):
+            # Encoded before anything is opened, so that it cannot fail part way:
+            # open(path, "w") emptied a saved conversation being replaced, and then a
+            # reply with half a character in it raised, which left the file empty.
+            text = sound_text(self._markdown(picture and os.path.basename(picture))
+                              + "\n").encode("utf-8")
+
+            def save():
+                if picture:
+                    write_whole(picture, screenshot)
+                write_whole(path, text)
+
+            self._save_off_the_loop(
+                save, lambda _none: f"Saved to {os.path.basename(path)}"
+                + (f" and {os.path.basename(picture)}" if picture else ""), "Not saved")
+
+        self._save_off_the_loop(where, write, "Not saved")
+
+    def _save_off_the_loop(self, save, said, refused):
+        """save() on a thread of its own (offloop.run), and the status line told how it
+        went: said(what save returned) - unless that is None - or `refused` and why. The
+        folder chosen may be on a share, and a file written and flushed there on the main
+        loop froze the app for good once the share had gone; one that has not answered in
+        disk.SHARE_SECONDS is said to have failed (the write may still end when the share
+        comes back)."""
+        from .. import offloop
+
+        def saved(result):
+            if not self._destroyed:
+                words = said(result)
+                if words:
+                    self.status.set_text(words)
+
+        def failed(error):
+            if self._destroyed:
+                return
+            why = error.strerror if isinstance(error, OSError) and error.strerror \
+                else str(error)
+            self.status.set_text(f"{refused}: {why}")
+            if not isinstance(error, (OSError, offloop.Late)):
+                errors.record(f"Saving failed: {error!r}")
+
+        job = offloop.run(save, saved, failed, what="The folder", wait=self.FILE_WAIT,
+                          name="da-assistant-save")
+        if not job.over:
+            self.status.set_text("Saving…")
 
     # ---- the screenshot ---------------------------------------------------
 
@@ -3093,12 +3163,10 @@ class ChatWindow(Gtk.Window):
                                    "PNG image", "*.png", "image/png", parent)
         if not path:
             return
-        try:
-            write_whole(path, self.screenshot)
-        except OSError as e:
-            self.status.set_text(f"Screenshot not saved: {e.strerror or e}")
-            return
-        self.status.set_text(f"Saved to {os.path.basename(path)}")
+        screenshot = self.screenshot
+        self._save_off_the_loop(lambda: write_whole(path, screenshot),
+                                lambda _none: f"Saved to {os.path.basename(path)}",
+                                "Screenshot not saved")
 
     def _on_destroy(self, _widget):
         self._cancel_undo_timer()

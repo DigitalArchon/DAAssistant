@@ -1986,11 +1986,10 @@ class Ordering(unittest.TestCase):
         try:
             dialog.show_all()
             dialog.notebook.set_current_page(3)            # Reference, so it is laid out
-            for _ in range(50):
-                while Gtk.events_pending():
-                    Gtk.main_iteration()
-                if dialog.dictionary_list.get_children()[1].get_allocation().height > 1:
-                    break
+            # Until it is laid out, however long the X server takes to map the window:
+            # fifty turns of whatever was pending were not always enough under load.
+            support.pump(lambda: dialog.dictionary_list.get_children()[1]
+                         .get_allocation().height > 1, 10)
             middle = dialog.dictionary_list.get_children()[1].get_allocation()
             self.assertEqual(dialog._drop_index(middle.y + 2), 1)
             self.assertEqual(dialog._drop_index(middle.y + middle.height - 2), 2)

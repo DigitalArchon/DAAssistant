@@ -33,7 +33,7 @@ import time
 import unicodedata
 from collections import Counter
 
-from .. import atomic, paths
+from .. import atomic, disk, paths
 from .axion import AxionError, Table, unpack  # noqa: F401  (AxionError: for callers)
 from .axion import MAX_VALUE
 from .files import open_file
@@ -919,6 +919,15 @@ def _assembly_row(key, kind, value):
             media.group(1) if media else None, value)
 
 
+def _remove(paths_):
+    """Remove each of `paths_`, whatever is or is not there."""
+    for path in paths_:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def import_dvd(dvd, dest=None, progress=None, cancel=None, building=None):
     """Build the database from the DVD folder `dvd`. Returns what it holds.
 
@@ -1155,34 +1164,49 @@ class Encyclopedia:
     def import_from(self, dvd, progress=None, cancel=None):
         """Import the DVD at `dvd`, replacing any earlier import once it is complete.
         `cancel`, a threading.Event, stops it; so does stop_import()."""
+        self._stop = cancel = cancel or threading.Event()
+        ended = self._ended = threading.Event()
+
+        def ours():
+            # Still the import under way: one let go of (stop_import) leaves the state
+            # to the next, which may have begun meanwhile.
+            return self._stop is cancel
+
         def report(fraction, message):
-            self.importing = (fraction, message)
+            if ours():
+                self.importing = (fraction, message)
             if progress:
                 progress(fraction, message)
 
-        self._stop = cancel = cancel or threading.Event()
-        self._ended.clear()
+        partial = ()
         try:
             report(0.0, "Starting…")
+            # A copy on a share that has gone is found out before anything waits on it.
+            disk.answers(dvd)
             paths.own_folder(os.path.dirname(self.path))
             # Built in a file of its own name, moved to another, and into place once the
             # old one is closed (atomic.py): never a fixed name two imports share.
             new = str(atomic.temp_beside(self.path))
             building = str(atomic.temp_beside(self.path))
-            self._partial = (building, new)
+            partial = self._partial = (building, new)
             try:
                 meta = import_dvd(dvd, new, report, cancel, building=building)
+                if cancel.is_set():
+                    # Stopped, and let go of, while it was stuck on the DVD's copy: what
+                    # it built since is not put in place.
+                    raise EncyclopediaError("Import cancelled")
             except BaseException:
-                self._remove_partial()
+                _remove(partial)
                 raise
             self.close()
             atomic.replace(new, self.path)
             return meta
         finally:
-            self.importing = None
-            self._stop = None
-            self._partial = ()
-            self._ended.set()
+            if ours():
+                self.importing = None
+                self._stop = None
+                self._partial = ()
+            ended.set()
 
     def stop_import(self, wait=10):
         """Stop the import running, if one is, and wait as long as `wait` seconds for
@@ -1196,15 +1220,19 @@ class Encyclopedia:
             return
         stop.set()
         if not self._ended.wait(wait):
+            # Stuck - reading the DVD's copy on a share that has gone, say - and let go
+            # of: its files go, and it is over as far as anything here is concerned, so
+            # that the next import, or the app quitting, need not wait for it. Nothing
+            # it builds later is put in place (import_from).
             self._remove_partial()
+            if self._stop is stop:
+                self.importing = None
+                self._stop = None
+                self._partial = ()
 
     def _remove_partial(self):
         """The files the import under way builds in, removed (stop_import)."""
-        for path in self._partial:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+        _remove(self._partial)
 
     # ---- articles ---------------------------------------------------------
 

@@ -199,5 +199,150 @@ class TheDesktopsKeybindings(unittest.TestCase):
         self.assertFalse(config.hotkeys_installed, "nothing it wrote is recorded")
 
 
+
+class FilesTheUserPicked(unittest.TestCase):
+    """A file attached, a chat saved, a chooser opened where the last one was: each may
+    be on a share, and each was read or written, or looked at, on the main loop."""
+
+    def setUp(self):
+        from assistant.ui import chat
+        self.chat = chat
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+        config = Config(os.path.join(self.dir, "c.json"))
+        app = type("App", (), {"config": config, "client": None,
+                               "notify": lambda self, *a, **k: None})()
+        with mock.patch.object(chat, "WebKit2", None):
+            self.window = chat.ChatWindow(app, "Ask anything", [
+                {"role": "user", "content": "q", "display": "q"},
+                {"role": "assistant", "content": "a", "model": "m"}])
+        self.addCleanup(self.window.destroy)
+
+    def test_a_file_attached_is_read_off_the_main_loop(self):
+        from assistant import attachments
+        path = os.path.join(self.dir, "notes.md")
+        with open(path, "w") as f:
+            f.write("# Notes\n")
+        read = attachments.read_file
+
+        def slow(chosen):
+            self.release.wait(20)
+            return read(chosen)
+
+        with mock.patch.object(attachments, "read_file", side_effect=slow):
+            started = time.monotonic()
+            self.window.attach_files([path])
+            self.assertLess(time.monotonic() - started, self.window.FILE_WAIT + 1)
+            self.assertEqual(self.window.status.get_text(), "Reading notes.md…")
+            self.release.set()
+            self.assertTrue(support.pump(lambda: self.window._attachments, 10))
+        self.assertEqual([a["name"] for a in self.window._attachments], ["notes.md"])
+
+    def test_one_that_does_not_answer_is_not_attached_and_the_rest_go_ahead(self):
+        from assistant import attachments, offloop
+        first, second = (os.path.join(self.dir, name) for name in ("gone.md", "here.md"))
+        for path in (first, second):
+            with open(path, "w") as f:
+                f.write("text\n")
+        read, run = attachments.read_file, offloop.run
+
+        def stuck(chosen):
+            if chosen == first:
+                self.release.wait(20)
+            return read(chosen)
+
+        with mock.patch.object(attachments, "read_file", side_effect=stuck), \
+                mock.patch.object(offloop, "run",
+                                  lambda *a, **k: run(*a, **dict(k, seconds=0.3))):
+            self.window.attach_files([first, second])
+            self.assertTrue(support.pump(lambda: self.window._attachments, 10))
+        self.assertEqual([a["name"] for a in self.window._attachments], ["here.md"])
+
+    def test_a_save_is_written_off_the_main_loop(self):
+        from assistant.ui import chat
+        path = os.path.join(self.dir, "out.md")
+        chooser = mock.Mock()
+        chooser.run.return_value = chat.Gtk.ResponseType.ACCEPT
+        chooser.get_filename.return_value = path
+        write = chat.write_whole
+
+        def slow(target, data):
+            self.release.wait(20)
+            write(target, data)
+
+        with mock.patch.object(chat.Gtk.FileChooserNative, "new", return_value=chooser), \
+                mock.patch.object(chat, "write_whole", side_effect=slow):
+            started = time.monotonic()
+            self.window._on_save_markdown(None)
+            self.assertLess(time.monotonic() - started, 2 * self.window.FILE_WAIT + 1)
+            self.assertEqual(self.window.status.get_text(), "Saving…")
+            self.release.set()
+            self.assertTrue(support.pump(
+                lambda: self.window.status.get_text().startswith("Saved"), 10))
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), self.window._markdown() + "\n")
+
+    def test_a_remembered_folder_on_a_share_that_has_gone_is_not_waited_for(self):
+        from assistant import disk
+        with mock.patch.object(disk, "remote", return_value=True), \
+                mock.patch.object(disk, "ask", return_value=None):
+            self.assertEqual(disk.start_folder("/mnt/nas/saved"), os.path.expanduser("~"))
+        self.assertEqual(disk.start_folder(os.path.join(self.dir, "not-there")), "")
+        self.assertEqual(disk.start_folder(self.dir), self.dir)
+
+    def test_the_kernels_table_says_which_mounts_are_shares(self):
+        from assistant import disk
+        table = ("22 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
+                 "40 22 0:50 / /mnt/nas rw - cifs //nas/share rw\n"
+                 "41 22 0:51 / /mnt/my\\040disk rw - fuseblk /dev/sdb1 rw\n"
+                 "42 22 0:52 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd rw\n")
+        self.assertTrue(disk.remote("/mnt/nas/dictionaries", table))
+        self.assertFalse(disk.remote("/home/me/dictionaries", table))
+        self.assertFalse(disk.remote("/mnt/my disk/dvd", table))
+        self.assertTrue(disk.remote("/run/user/1000/gvfs/smb-share/dvd", table))
+
+
+class AnImportStuckOnTheDvd(unittest.TestCase):
+    """An import reading the DVD's copy on a share that had gone held its flag, and the
+    Import button with it, for good - and it had no Stop."""
+
+    def test_it_is_let_go_of_and_what_it_builds_later_is_not_put_in_place(self):
+        import types
+
+        from assistant.reference import encyclopedia as module
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        made = module.Encyclopedia(types.SimpleNamespace(encyclopedia_dir=root),
+                                   data_dir=os.path.join(root, "data"))
+
+        def stuck(dvd, dest, report, cancel, building=None):
+            open(building, "w").close()
+            release.wait(20)                    # deaf to cancel: stuck in a read
+            return {"EB": 1, "EBI": 0, "EBK": 0}
+
+        replaced = []
+        with mock.patch.object(module, "import_dvd", side_effect=stuck), \
+                mock.patch.object(module.atomic, "replace",
+                                  side_effect=lambda *a: replaced.append(a)):
+            worker = threading.Thread(target=lambda: self.assertRaises(
+                module.EncyclopediaError, made.import_from, root), daemon=True)
+            worker.start()
+            self.assertTrue(support.pump(lambda: made._partial, 5))
+            building = made._partial[0]
+            started = time.monotonic()
+            made.stop_import(wait=0.2)
+            self.assertLess(time.monotonic() - started, 1)
+            self.assertIsNone(made.importing, "the Import button is the user's again")
+            self.assertFalse(os.path.exists(building))
+            release.set()
+            worker.join(5)
+        self.assertEqual(replaced, [])
+        self.assertIsNone(made.importing)
+
+
 if __name__ == "__main__":
     unittest.main()

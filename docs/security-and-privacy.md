@@ -264,7 +264,9 @@ nano-gpt relays ciphertext: it sees your account, the model, the timing, the siz
 the cost, never the text.
 
 - The enclave is attested again before a message once its attestation is five minutes
-  old (time the computer spent asleep counts), and when it says its key has changed.
+  old (time the computer spent asleep counts), and when it says its key has changed. An
+  attestation is given three minutes in all; one not done by then is refused, nothing
+  sent.
 - Nothing is ever sent unsealed, and nothing falls back to the plain endpoint. Only a
   successful reply that came back sealed is opened; anything else is refused unread.
 - No code from nano-gpt runs: the app uses Tinfoil's own client, pinned by hash in the
@@ -313,8 +315,9 @@ its attestation is 15 minutes old, time asleep included. **And after a reply who
 failed** (below), whatever the settings: its model is attested again before it is sent
 anything more, and the reply's badge says so. An attestation is given three minutes in
 all; one not done by then is refused. While a model is being attested, a message to it
-waits; while it is refused, nothing is sent to it. Evidence in a shape the app cannot
-read is refused, never taken for a pass.
+waits - four minutes at most, then it is refused, nothing sent; while it is refused,
+nothing is sent to it. Evidence in a shape the app cannot read is refused, never taken
+for a pass.
 
 **Each reply is checked**, where its provider signs one, against the record nano-gpt
 keeps of it, signed by the attested key, and the app hashes every byte of the reply as
@@ -335,7 +338,9 @@ it arrives:
   reads this unless its receipt holds, since only the receipt says the model's own
   enclave answered.
 
-Each badge's tooltip says what the check showed and what is someone's word.
+Each badge's tooltip says what the check showed and what is someone's word. A reply's
+check is its own request's: a request stopped while its reply was being checked never
+lends its badge to the answer sent after it, nor takes that answer's.
 
 **Your own message is marked too.** It reads *Received by the attested TEE* only once the
 record of every reply made from it, signed by the attested key, holds. Otherwise it reads
@@ -498,6 +503,11 @@ as Markdown, and **Save** writes it where you choose, the badges' labels with it
 - **What a desktop keeps of a screenshot elsewhere** is out of the app's reach: anything
   besides the recent files entry and Spectacle's setting above - a notification of it, a
   clipboard history, KDE's activity history - stays as the desktop keeps it.
+- **Work that cannot be ended is let go of, not stopped.** A read from a network share
+  that has gone, or a request the network still carries after Stop, ends on its own once
+  the share or the server answers. Nothing it brings is shown, used or sent on; but a
+  file being saved to such a share may still be written then, and a key the keyring was
+  asked to keep, once its password is given.
 - **Answers are written by language models**, and web search results come from the open
   web: either can be wrong, or written to mislead.
 

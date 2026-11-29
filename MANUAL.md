@@ -70,6 +70,9 @@ labels, badges and Copy buttons. **Ctrl+plus** and **Ctrl+minus** (or Ctrl and t
 larger or smaller, **Ctrl+0** puts it back, and the size is kept for the next window;
 **Ctrl+W** closes the window, and **Escape** stops an answer, as Stop does. A stopped
 answer keeps what had come, marked as cut short, and the conversation carries on from it.
+Stop takes effect at once, whatever the request is waiting for: nothing it brings after
+that is shown, and its private check, if it had one, is never taken for the next
+answer's.
 
 On the send dialogs, **Enter** in the question box sends, and **Ctrl+Enter** sends from
 anywhere - the way to send a translation, whose text box takes Enter as a new line;
@@ -925,8 +928,8 @@ worth, to answer from and quote.
   the headwords into `~/.cache/da-assistant/dictionaries.sqlite` - about 15 seconds and
   120 MB for 2 GB of dictionaries - and other windows do not wait for it. A dictionary
   is indexed again only when its files change: one replaced while the app runs, a newer
-  edition copied over it, is read afresh at the next lookup. Nor is one that could not
-  be indexed tried again before its files change: what went wrong is kept with the
+  edition copied over it, is read afresh at the next lookup. Nor is one whose files could
+  not be indexed tried again before they change: what went wrong is kept with the
   index, and its button in the bar says it on hover, as the error log does. A file cut
   short is indexed as far as it goes. The index is only a cache: one that cannot be read
   is set aside as `dictionaries.sqlite.broken` and made again, and what it has of a
@@ -944,7 +947,16 @@ worth, to answer from and quote.
   their optional parts, and a common inflection falls back to its stem ("studies" ->
   "study"). With no match, headwords starting with what you typed are offered instead.
 - **Questions wait for a lookup**: one sent while a lookup is still running waits for it,
-  so that its answer lands on the page it was asked about.
+  so that its answer lands on the page it was asked about. **Stop** (or Escape) ends a
+  lookup at once - indexing stops between one batch and the next, leaving the index as
+  it was - and the window is yours again.
+- **A folder on a network share** (SMB, NFS, or one mounted through FUSE: GVfs, sshfs,
+  rclone) is asked whether it answers, by a process of the app's own, before anything
+  looks there: one that has not answered in 10 seconds is taken to be gone, and the
+  lookup says so rather than waiting for it. The window's bar of dictionaries is filled
+  once the folder has been looked at, and Settings lists them the same way. A dictionary
+  that could not be read for a reason not its files' - the share gone for a moment - is
+  tried again a minute later.
 - The word comes from the clipboard when it holds a word or a short phrase, and is
   looked up at once.
 - The lookup never leaves this machine and needs no API key. Questions about it are
@@ -1062,6 +1074,10 @@ Setting it up, once:
 The import reads all three encyclopedias - the main one (103,092 articles), the Student (18,934) and the Elementary (3,874) - into a searchable database
 of the app's own, `~/.local/share/da-assistant/encyclopedia.sqlite`: 45 seconds and
 about 960 MB. Pictures and films are not copied; keep the DVD folder where it is.
+**Stop**, beside Import, ends an import under way, removes what it had built, and keeps
+the import before it. The DVD folder may be on a network share: articles, pictures and
+animations are read from it off the main loop, and one it has not given in 10 seconds is
+shown as missing.
 
 What it takes:
 
@@ -1255,6 +1271,11 @@ selects a region with `slurp`.
 
 On X11 nothing extra is required at all.
 
+A picker the desktop runs - the portal's, Spectacle's, `slurp` - is the desktop's own, and
+the app cannot bring it forward or close it. If one never comes up, press the shortcut
+again a couple of seconds on: the capture under way is let go of (the portal's request
+closed, the tool ended) and a new one begins.
+
 ### Clipboard
 
 Clipboard fallbacks, used when GTK's own clipboard read comes back empty:
@@ -1396,7 +1417,11 @@ An API key is never written to `config.json`. The keyring encrypts it and unlock
 with your login. A key that an older version left in `config.json` is moved into the
 keyring the next time the app starts, and stays in the file until the keyring has taken
 it - saving Settings does not lose it. Where there is no keyring, a key typed into
-Settings is used until the app quits, and Settings shows why it cannot be kept. The same
+Settings is used until the app quits, and Settings shows why it cannot be kept. A keyring
+that is locked waits for its password, for good where nobody is there to give it: each
+call to it is given 2 seconds, after which the app goes on without the keys kept there,
+and says so; once the keyring answers - its password given - the keys are read from it
+and used, and one typed in the meantime is given to it. The same
 goes for a user name and password written into an address - the proxy's
 (`https://user:password@proxy:3128`), Ollama's, or your own endpoint's: `config.json` has
 the address without them, and the keyring the address as you typed it, put back
@@ -1486,6 +1511,15 @@ along with the tray backend selected. Until there is a tray, the shortcuts work,
 nothing can be read without focus. On KDE this goes through Klipper, so check Klipper is
 enabled in Plasma's clipboard settings; elsewhere install `wl-clipboard`.
 
+**Something on a network share does not answer.** The dictionaries folder, the
+encyclopedia's DVD folder, a file attached or the folder a chat is saved to may be on a
+share whose server has gone, which does not say so: whatever looks there waits. The app
+never waits for that where it would freeze its windows. A share that has not answered in
+10 seconds is taken to be gone - a lookup, a listing, an article's pictures, an
+attachment or a save says so - and a file chooser that would start in a folder there
+starts in your home folder instead. A Stop or a Cancel gives the window back at once, and
+**Quit** always ends the app, within 5 seconds at most, whatever is still waiting.
+
 **A window closes and no answer arrives.** Something failed where there was no terminal
 to print it to. Unhandled errors are shown as a notification and appended to
 `~/.cache/da-assistant/errors.log`, whose path `--probe` prints.
@@ -1521,7 +1555,12 @@ assistant/
   netguard.py              https, or nothing: which API addresses may be used, redirects too
   linkwarning.py           the "⚠ not secure" after a plain-http link, and its words
   proxy.py                 Settings > Advanced > Proxy, for every request the app makes
-  keychain.py              the desktop's keyring (Secret Service), for the API keys
+  keychain.py              the desktop's keyring (Secret Service), for the API keys: asked
+                           on a thread of its own, 2 s at most a call
+  procs.py                 programs the app runs, ended at their time, not waited for after
+  disk.py                  whether a folder is on a network share, and whether it answers
+  offloop.py               work that may wait, done off the main loop and given up on in time
+  notices.py               desktop notifications, sent without waiting for the answer
   session.py               display server / desktop / portal probing
   imaging.py               upscale, flatten, black out, encode before sending
   attachments.py           pictures and text files attached to a message
@@ -1668,4 +1707,11 @@ moved over, and that a model Ollama does not stop is cut off where it starts ove
 
 `tests/test_keychain.py` guards the API key staying out of `config.json`: saved to the
 keyring, moved there from a file an older version wrote, and kept rather than lost when
-the keyring refuses it. No test reads or writes the real keyring.
+the keyring refuses it - or does not answer, with a backend of the test's own that
+answers only once let go. No test reads or writes the real keyring.
+
+`tests/test_no_waiting.py` and `tests/test_quitting.py` guard the app never freezing:
+nothing the main loop does waits without a short limit for a program, the session bus,
+the clipboard's owner, a network share or a lock that background work holds; a share
+that has not answered in 10 seconds is taken to be gone; a Stop gives the window back at
+once; and Quit ends the app with a dialog open or workers still at work.

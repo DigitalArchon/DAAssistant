@@ -54,6 +54,19 @@ def _offline(url, **_kwargs):
 
 _models._get = _models._post = _offline
 
+# Nor does any test ask the desktop's own Secret Service whether it is locked
+# (keychain._state): xvfb hides windows only, the session bus is still the real one. A
+# test that asks puts a stand-in of its own in place (and this back after it).
+try:
+    import secretstorage as _secretstorage
+except ImportError:
+    _secretstorage = None
+if _secretstorage is not None:
+    def _no_bus(*_args, **_kwargs):
+        raise _secretstorage.exceptions.SecretServiceNotAvailableException("not in tests")
+
+    _secretstorage.dbus_init = _no_bus
+
 
 def pump(until, seconds=5.0):
     """Turn the main loop until `until()` is true, for `seconds` at most: whether it is.

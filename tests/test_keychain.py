@@ -320,6 +320,180 @@ class AKeyringThatDoesNotAnswer(unittest.TestCase):
         self.assertEqual(chain.get("api_key"), "sk-kept")   # asked again as before
 
 
+
+class _Prompting(_Stalled):
+    """keyring's Secret Service backend over a collection that is `locked`: any call
+    then raises the desktop's unlock prompt (`prompts`), which stays up, queued behind
+    the others, after the app has gone on without it and quit (KDE Wallet, GNOME
+    Keyring), and waits for its password (`go`). keychain._state, standing in for the
+    Locked property, says what `locked` is: neither prompts."""
+
+    def __init__(self, secrets=None):
+        super().__init__(secrets)
+        self.locked = True
+        self.prompts = []
+        held, waits = self, self.backend
+
+        class Backend(type(waits)):
+            def get_password(self, service, name):
+                held._unlock(("get", name))
+                return held.secrets.get(name)
+
+            def set_password(self, service, name, value):
+                held._unlock(("set", name))
+                held.secrets[name] = value
+
+        self.backend = Backend()
+
+    def _unlock(self, what):
+        if self.locked:
+            self.prompts.append(what)
+            self.go.wait(30)
+            self.locked = False
+
+
+class ALockedKeyring(unittest.TestCase):
+    """Each start read the keys, and each read of a locked KDE Wallet raised its unlock
+    prompt, which stayed after the app went on without it and quit: one for every start,
+    one after another. Now the start says it is locked, and the first action that needs
+    a key asks for its password, once. Nothing here reaches the real keyring."""
+
+    def setUp(self):
+        import keyring
+
+        from assistant import keychain
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "config.json")
+        self.keychain = keychain
+        self.ring = _Prompting({"api_key": "sk-kept"})
+        before = keyring.get_keyring()
+        keyring.set_keyring(self.ring.backend)
+        self.addCleanup(keyring.set_keyring, before)
+        real_state = keychain._state
+        keychain._state = lambda b: ((keychain.LOCKED if self.ring.locked else keychain.OPEN)
+                                     if b is self.ring.backend else keychain.UNKNOWN)
+        self.addCleanup(setattr, keychain, "_state", real_state)
+        self.addCleanup(self._settle)
+        self.answering = []
+        self.addCleanup(self._forget_callbacks, list(keychain._answering))
+        keychain.when_answering(lambda: self.answering.append(True))
+
+    def _forget_callbacks(self, before):
+        self.keychain._answering[:] = before
+
+    def _settle(self, seconds=10):
+        import time
+        self.ring.go.set()
+        deadline = time.monotonic() + seconds
+        while self.keychain.waiting() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    def test_the_start_raises_no_prompt_and_says_it_is_locked(self):
+        import time
+        started = time.monotonic()
+        config = Config(self.path, keychain=SystemKeychain())
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(self.ring.prompts, [])
+        self.assertEqual(config.api_key, "")
+        self.assertIn("The keyring is locked", config.keychain_error)
+        self.assertTrue(config.keychain.locked() and not config.keychain.waiting())
+        config.openrouter_api_key = "sk-typed"
+        with self.assertRaisesRegex(KeychainError, "The keyring is locked"):
+            config.save()                       # a save made by itself asks nothing
+        self.assertEqual(self.ring.prompts, [])
+
+    def test_an_action_that_needs_a_key_asks_once_and_the_keys_are_read_once_answered(self):
+        import time
+        config = Config(self.path, keychain=SystemKeychain())
+        with self.keychain.users_own():         # as _require_api_key, and Settings' Save
+            self.assertFalse(config.secrets_again())
+            self.assertIn("asks for its password", config.keychain_error)
+            started = time.monotonic()
+            with self.assertRaises(self.keychain.Unlocking):
+                config.keychain.get("api_key")
+            self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(self.ring.prompts, [("get", "api_key")], "never a second")
+        self.ring.go.set()                      # the password given
+        deadline = time.monotonic() + 5
+        while not self.answering and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.answering, [True], "told that it answers")
+        self.assertTrue(config.secrets_again())     # as _keyring_answered, by itself
+        self.assertEqual(config.api_key, "sk-kept")
+        self.assertIsNone(config.keychain_error)
+
+    def test_the_first_action_that_needs_a_key_asks_and_opens_no_settings(self):
+        """With the keys held back by a locked keyring, an action's check for a key read
+        them again as the user's own (its prompt, once), and said the keyring asks for
+        its password: Settings, opened as for a key never entered, would show none."""
+        from unittest import mock
+
+        from assistant import app as app_module
+        config = Config(self.path, keychain=SystemKeychain())
+        app = app_module.Assistant.__new__(app_module.Assistant)
+        app.config = config
+        app.notify = mock.Mock()
+        app.show_settings = mock.Mock()
+        with mock.patch.object(app_module.providers, "unready",
+                               lambda c: None if c.api_key else "Set an API key."):
+            self.assertFalse(app._require_api_key())
+            self.assertEqual(self.ring.prompts, [("get", "api_key")])
+            app.notify.assert_called_once()
+            self.assertIn("asks for its password", app.notify.call_args[0][0])
+            app.show_settings.assert_not_called()
+            self.assertFalse(app._require_api_key())       # while it is up: no second
+            self.assertEqual(len(self.ring.prompts), 1)
+            self._settle(5)                                 # its password given
+            config.secrets_again()                          # as _keyring_answered
+            self.assertTrue(app._require_api_key())
+
+    def test_whether_it_is_locked_is_asked_without_unlocking_it(self):
+        import secretstorage
+        from keyring.backends import SecretService
+        from secretstorage.exceptions import ItemNotFoundException
+
+        asked = []
+
+        class Bus:
+            def close(self):
+                asked.append("closed")
+
+        class Collection:
+            locked = True
+
+            def __init__(self, bus, path):
+                asked.append(path)
+                if path == "/gone":
+                    raise ItemNotFoundException("No such object")
+
+            def is_locked(self):
+                return Collection.locked
+
+            def unlock(self):
+                raise AssertionError("never asked to unlock")
+
+        before = (secretstorage.dbus_init, secretstorage.Collection)
+        secretstorage.dbus_init, secretstorage.Collection = Bus, Collection
+        self.addCleanup(setattr, secretstorage, "dbus_init", before[0])
+        self.addCleanup(setattr, secretstorage, "Collection", before[1])
+        backend = SecretService.Keyring()
+        check = type(self)._real_state          # the module's own, not setUp's stand-in
+        self.assertEqual(check(backend), self.keychain.LOCKED)
+        self.assertEqual(asked, [self.keychain.DEFAULT_COLLECTION, "closed"])
+        Collection.locked = False
+        self.assertEqual(check(backend), self.keychain.OPEN)
+        backend.preferred_collection = "/gone"
+        self.assertEqual(check(backend), self.keychain.NONE)
+        asked.clear()
+        self.assertEqual(check(self.ring.backend), self.keychain.UNKNOWN)
+        self.assertEqual(asked, [])
+
+
+from assistant import keychain as _keychain
+
+ALockedKeyring._real_state = staticmethod(getattr(_keychain, "_state", lambda backend: None))
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -143,7 +143,9 @@ NanoGPT's and need its key; the manual has [what each provider does](MANUAL.md#p
 Your settings are kept in `~/.config/da-assistant/config.json`. API keys are not: they
 go into your desktop's keyring (GNOME Keyring, or KWallet on Plasma), which encrypts
 them. Without a keyring, a key typed into Settings works until the app quits, and Settings
-says why it cannot be kept.
+says why it cannot be kept. A locked keyring is never asked for its password as the app
+starts: the first action that needs a key asks, once, and the keys are used as soon as
+you unlock it.
 
 ## Shortcuts
 

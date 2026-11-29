@@ -98,6 +98,11 @@ class Assistant:
             # Locked, its prompt unanswered: the keys are read once it answers.
             problems.append(f"{self.config.keychain_error} The API keys kept in it are "
                             "used once it answers.")
+        elif self.config.keychain_error and self._keyring_locked():
+            # Locked, and not asked to unlock at the start: the first action that
+            # needs a key asks for its password (_require_api_key).
+            problems.append(f"{self.config.keychain_error} It asks for its password when "
+                            "you first use the assistant.")
         elif self.config.keychain_error:
             problems.append(f"{self.config.keychain_error} API keys, and passwords in "
                             "addresses, cannot be kept between runs.")
@@ -198,6 +203,10 @@ class Assistant:
     def _keyring_waiting(self):
         waiting = getattr(self.config.keychain, "waiting", None)
         return bool(waiting()) if callable(waiting) else False
+
+    def _keyring_locked(self):
+        locked = getattr(self.config.keychain, "locked", None)
+        return bool(locked()) if callable(locked) else False
 
     def _keyring_answered(self):
         """The keyring has answered a call it was given up on (keychain.when_answering):
@@ -533,10 +542,22 @@ class Assistant:
 
     def _require_api_key(self):
         """Whether every provider in use can be sent to: its address set, and its key
-        if it wants one. Settings are opened when not."""
+        if it wants one. Settings are opened when not. Keys a locked keyring held back
+        at the start are asked for now, the user having asked for something that needs
+        them: its prompt for the password, once (keychain.users_own); once answered, the
+        keys are read and used (_keyring_answered)."""
         missing = providers.unready(self.config)
         if not missing:
             return True
+        if self.config.keychain_error and self._keyring_locked():
+            with keychain.users_own():
+                self.config.secrets_again()
+            missing = providers.unready(self.config)
+            if not missing:
+                return True
+            if self.config.keychain_error:
+                self.notify(self.config.keychain_error, urgency="normal")
+                return False
         self.notify(missing, urgency="normal")
         self.show_settings()
         return False
@@ -1281,7 +1302,10 @@ class Assistant:
                 if declined is not None:
                     self.config.key_declined = declined
                 try:
-                    self.config.save()
+                    # the user's own doing: a locked keyring is asked for its password
+                    # here, once (keychain.users_own), never by a save made by itself
+                    with keychain.users_own():
+                        self.config.save()
                 except OSError as e:
                     # In force all the same, as a key the keyring cannot take is: going
                     # back on them here switched Privacy Mode on for new conversations

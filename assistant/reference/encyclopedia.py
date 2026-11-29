@@ -1119,7 +1119,12 @@ class Encyclopedia:
             self._db, self._meta = None, None
 
     def status(self):
-        """What has been imported, or None."""
+        """What has been imported, or None. Asked on the main loop (available, describe):
+        once the database is open, without its lock, which a search in another window
+        holds for as long as its query takes."""
+        db, meta = self._db, self._meta
+        if db is not None and meta is not None:
+            return dict(meta)
         try:
             self._connection()
         except (EncyclopediaError, sqlite3.Error):

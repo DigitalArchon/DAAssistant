@@ -377,5 +377,38 @@ class TinfoilsClientIsNotImportedOnTheMainLoop(unittest.TestCase):
         check.assert_called_once_with()
 
 
+
+class MoreOfTheSameKind(unittest.TestCase):
+    def test_diagnostics_does_not_import_tinfoils_client_to_say_whether_it_is_there(self):
+        from assistant import privacy, sealed
+        config = Config(os.path.join(tempfile.mkdtemp(), "c.json"))
+        self.addCleanup(shutil.rmtree, os.path.dirname(config.config_file), True)
+        with mock.patch.object(sealed, "_known", None), \
+                mock.patch.object(sealed, "check") as check, \
+                mock.patch.object(sealed, "available",
+                                  side_effect=AssertionError("imported on the main loop")):
+            lines = privacy.summary_lines(config, wait=False)
+        self.assertIn("E2EE client   : being looked for", lines)
+        check.assert_called_once_with()
+
+    def test_whether_the_encyclopedia_is_there_waits_for_no_search(self):
+        import types
+
+        from assistant.reference.encyclopedia import Encyclopedia
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        encyclopedia = Encyclopedia(types.SimpleNamespace(encyclopedia_dir=""),
+                                    data_dir=folder)
+        encyclopedia._db, encyclopedia._meta = object(), {"EB": "1"}  # open already
+        encyclopedia._lock.acquire()        # a search in another window, under way
+        self.addCleanup(encyclopedia._lock.release)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(encyclopedia.available()),
+                                  daemon=True)
+        worker.start()
+        worker.join(2)
+        self.assertEqual(result, [True])
+
+
 if __name__ == "__main__":
     unittest.main()

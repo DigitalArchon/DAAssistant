@@ -476,18 +476,27 @@ def service_settings(config, service):
 
 # ---- attestation ----------------------------------------------------------------------
 
-def summary_lines(config):
+def summary_lines(config, wait=True):
     """Privacy Mode's state, for Diagnostics and --probe. Here rather than with the app,
-    which brings GTK and WebKit with it: --probe reads this with no display too."""
+    which brings GTK and WebKit with it: --probe reads this with no display too. `wait`
+    False, for Diagnostics on the main loop: Tinfoil's client is not imported here to
+    find out (see problems); while that is not known, it says so."""
     from . import sealed, vendored
-    ok, message = sealed.available()
-    found = problems(config)
+    known = sealed.available() if wait else sealed.known()
+    if known is None:
+        sealed.check()
+        known = (False, "")
+    ok, message = known
+    found = problems(config, wait=wait)
+    client = message if ok else "not installed"
+    if not wait and sealed.known() is None:
+        client = "being looked for"
     return [
         f"Privacy Mode  : {'on' if config.privacy_mode else 'off'} "
         f"({config.private_text_model}, premium {config.private_premium_model}, "
         f"vision {config.private_vision_model})"
         + (f" - {' '.join(found)}" if found else ""),
-        f"E2EE client   : {message if ok else 'not installed'}"
+        f"E2EE client   : {client}"
         + (f" from {vendored.location()}" if ok and vendored.location() else ""),
         "TEE providers : "
         + ("named after each checked reply, from api.redpill.ai (Settings > Privacy)"

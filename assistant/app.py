@@ -1356,7 +1356,7 @@ class Assistant:
         advice = gtkcompat.webkit_advice()
         if advice:
             lines.append(advice)
-        lines += privacy_module.summary_lines(self.config)
+        lines += privacy_module.summary_lines(self.config, wait=False)
         lines += [
             f"Config file   : {self.config.config_file}",
             f"Keyring       : {self.config.keychain_error or self.config.keychain.describe()}",

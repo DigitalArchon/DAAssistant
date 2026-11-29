@@ -35,6 +35,7 @@ class Job:
         self._lock = threading.Lock()
         self.over = False
         self._timer = None
+        self.ready = threading.Event()      # the work has come back
 
     def _finish(self):
         """True for the one caller that gets to say how it ended."""
@@ -56,34 +57,49 @@ class Job:
             self._timer = None
 
 
-def run(work, done, failed=None, seconds=SHARE_SECONDS, what="", name="da-assistant"):
+def run(work, done, failed=None, seconds=SHARE_SECONDS, what="", name="da-assistant",
+        wait=0):
     """work() on a thread of its own; then, on the main loop, done(its result), or
     failed(the exception it raised) - Late(seconds) when it has not answered in
     `seconds` (None: no limit, for work the user can stop instead). Only one of them
     is called, once, and nothing after a Job.cancel(). `failed` None: a failure is
-    passed over (late included)."""
-    job = Job()
+    passed over (late included).
 
-    def hand(callback, value):
-        if job._finish() and callback is not None:
-            callback(value)
+    `wait`: seconds the caller - the main loop - waits for the work at most, a moment,
+    before going on: work back by then is handed over at once, before run() returns, so
+    that what is quick (a page from a local disk) is shown as it always was, and only
+    what is not is shown once it comes."""
+    job = Job()
+    outcome = {}
+
+    def hand():
+        if not job._finish():
+            return False
+        if "error" in outcome:
+            if failed is not None:
+                failed(outcome["error"])
+        else:
+            done(outcome["result"])
         return False
 
     def thread():
         try:
-            result = work()
-        except BaseException as e:  # handed to the main loop, whatever it is
-            GLib.idle_add(hand, failed, e)
-        else:
-            GLib.idle_add(hand, done, result)
+            outcome["result"] = work()
+        except BaseException as e:  # noqa: BLE001 - handed to the main loop, whatever it is
+            outcome["error"] = e
+        job.ready.set()
+        GLib.idle_add(hand)
 
     if seconds is not None:
         def too_late():
             job._timer = None
-            hand(failed, Late(seconds, what))
+            if job._finish() and failed is not None:
+                failed(Late(seconds, what))
             return False
         job._timer = GLib.timeout_add(int(seconds * 1000), too_late)
     threading.Thread(target=thread, daemon=True, name=name).start()
+    if wait and job.ready.wait(wait):
+        hand()
     return job
 
 
@@ -97,7 +113,7 @@ def wait(work, seconds, what=""):
     def thread():
         try:
             result.append(work())
-        except BaseException as e:  # handed back to the caller
+        except BaseException as e:  # noqa: BLE001 - handed back to the caller
             failure.append(e)
         finally:
             finished.set()

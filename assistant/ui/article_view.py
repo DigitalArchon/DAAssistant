@@ -151,6 +151,7 @@ class ArticlePane(Gtk.Box):
         # Closed, loaded or not: a view built did not end the process (see webkitguard;
         # one never built says nothing, and must not clear the strikes). And its web
         # process goes with it, rather than at Python's next collection.
+        self._gone = True               # a page made after this is not shown
         if self._webkit_tried:
             webkitguard.note_success(self)
         settings = Gtk.Settings.get_default()
@@ -187,13 +188,50 @@ class ArticlePane(Gtk.Box):
             self.position += step
             self._show()
 
+    # How long the main loop waits for an article to be made before it says it is
+    # being read, and shows it once it comes: a moment, from a local disk.
+    PAGE_WAIT = 0.5
+
     def _show(self, highlight=None):
+        """Show the history's current entry. The page is made off the main loop
+        (_page): it is read from the import, and each film's file looked for in the DVD's
+        copy - on a share, it may be, which waited on the main loop for each, for good
+        once the share had gone. Made within PAGE_WAIT it is shown at once, as always;
+        else it is shown when it comes, the newest asked for alone, and an import or a
+        DVD folder that does not answer in disk.SHARE_SECONDS says so."""
+        from .. import offloop
         kind, ident = self.history[self.position]
         self.current = (kind, ident)
+        self._showing = number = getattr(self, "_showing", 0) + 1
+
+        def wanted():
+            return (number == self._showing and self.current == (kind, ident)
+                    and not getattr(self, "_gone", False))
+
+        def made(page):
+            if wanted():
+                self._present(kind, ident, page, highlight)
+
+        def failed(error):
+            if wanted():
+                errors.record(f"The encyclopedia's {kind} {ident} could not be shown: "
+                              f"{error!r}")
+                self.message("Not shown", f"The encyclopedia could not be read just now: "
+                                          f"{errors.describe(error)}")
+
+        job = offloop.run(lambda: self._page(kind, ident), made, failed,
+                          what="The encyclopedia's DVD folder", wait=self.PAGE_WAIT,
+                          name="da-assistant-article")
+        if not job.over and self.webview is None:
+            self.textview.get_buffer().set_text("Reading…")
+
+    def _page(self, kind, ident):
+        """What _present shows of `kind` `ident`, read from the import and the DVD's copy
+        - on a thread of its own."""
         if kind == "article":
             article = self.encyclopedia.article(ident)
             if article is None:
-                return self.message("Not found", "This article is not in the import.")
+                return {"missing": ("Not found", "This article is not in the import.")}
             title, label = article["title"] or "(untitled)", article["library_name"]
             body = encyclopedia_html.article_body(article, self.encyclopedia.media_path)
             text = "\n\n".join(f"{h}\n\n{t}" for h, t in self.encyclopedia.sections(article))
@@ -204,31 +242,38 @@ class ArticlePane(Gtk.Box):
             assembly = self.encyclopedia.assembly(ident,
                                                   "media" if kind == "film" else "image")
             if assembly is None:
-                return self.message("Not found",
-                                    "This picture or film is not in the import.")
+                return {"missing": ("Not found",
+                                    "This picture or film is not in the import.")}
             title = assembly["title"] or "Encyclopedia"
             label = "Film or animation" if kind == "film" else "Picture"
             body = ('<div class="assembly-page">'
                     + encyclopedia_html.assembly_body(assembly, self.encyclopedia.media_path)
                     + "</div>")
             text = assembly["caption"]
-        if self.on_change:
-            self.on_change(kind, ident, title, label)
-        if self.webview is None:
-            self.textview.get_buffer().set_text(f"{title}\n\n{text}")
-            return
-        # What to find once the page has loaded, and how many of the places it is to
-        # pass over to reach the one meant.
-        self._highlight = (place(page_text(title, label, body), highlight)
-                           if highlight else None)
-        page = encyclopedia_html.document(title, label, body, self.dark)
         # file:// as the base: WebKit plays the DVD's films only from file addresses.
         # Spelled as a URI - a folder named "My DVD" is My%20DVD - for WebKit, and for
         # the guard, which lets only this page's own load through.
         base = pathlib.Path(os.path.abspath(self.encyclopedia.dvd() or "/")).as_uri()
         base = base if base.endswith("/") else base + "/"
-        self.guard.expect(base)
-        self.webview.load_html(page, base)
+        return {"title": title, "label": label, "body": body, "text": text, "base": base}
+
+    def _present(self, kind, ident, page, highlight=None):
+        if "missing" in page:
+            self.message(*page["missing"])
+            return
+        title, label, body = page["title"], page["label"], page["body"]
+        if self.on_change:
+            self.on_change(kind, ident, title, label)
+        if self.webview is None:
+            self.textview.get_buffer().set_text(f"{title}\n\n{page['text']}")
+            return
+        # What to find once the page has loaded, and how many of the places it is to
+        # pass over to reach the one meant.
+        self._highlight = (place(page_text(title, label, body), highlight)
+                           if highlight else None)
+        document = encyclopedia_html.document(title, label, body, self.dark)
+        self.guard.expect(page["base"])
+        self.webview.load_html(document, page["base"])
 
     def message(self, title, text):
         """A page of words of our own: before the first search, or for what is missing."""

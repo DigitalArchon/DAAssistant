@@ -1364,6 +1364,56 @@ class Scheme(DvdCase):
         else:
             self.assertIn(b"tools/install-ruffle.sh", page)
 
+    def test_an_animation_larger_than_any_is_not_read_whole(self):
+        encyclopedia = self.imported()
+        with mock.patch.object(encscheme, "MAX_SWF", 4):
+            self.assertIsNone(encscheme.resolve("enc://flash/swf/13.swf", encyclopedia))
+
+    def test_a_request_is_answered_off_the_main_loop(self):
+        """The DVD's copy may be on a share: each picture was read on the main loop,
+        and the first on a share that had gone froze the app for good."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Request:
+            def __init__(self, uri):
+                self.uri, self.answers = uri, []
+
+            def get_uri(self):
+                return self.uri
+
+            def finish(self, stream, length, mime):
+                self.answers.append(("finish", length, mime))
+
+            def finish_error(self, error):
+                self.answers.append(("error", error.message))
+
+        class Slow:
+            def image(self, ident):
+                release.wait(20)
+                return GIF, "image/gif"
+
+        with mock.patch.object(encscheme, "_encyclopedia", Slow()):
+            request = Request("enc://image/77")
+            started = time.monotonic()
+            encscheme._on_request(request)
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.assertEqual(request.answers, [])
+            release.set()
+            self.assertTrue(support.pump(lambda: request.answers, 10))
+        self.assertEqual(request.answers, [("finish", len(GIF), "image/gif")])
+        # One that does not answer in its time is "not found", and nothing after.
+        release.clear()
+        with mock.patch.object(encscheme, "_encyclopedia", Slow()), \
+                mock.patch.object(encscheme, "REQUEST_SECONDS", 0.3):
+            request = Request("enc://image/77")
+            encscheme._on_request(request)
+            self.assertTrue(support.pump(lambda: request.answers, 10))
+            release.set()
+            support.pump(lambda: False, 0.5)
+        self.assertEqual(len(request.answers), 1)
+        self.assertEqual(request.answers[0][0], "error")
+
     def test_nothing_outside_the_dvd_and_ruffle_is_reachable(self):
         encyclopedia = self.imported()
         for uri in ("enc://image/../77", "enc://image/x", "enc://flash/swf/../../etc.swf",
@@ -1963,6 +2013,37 @@ class Pane(DvdCase):
             self.assertEqual(shown[-1], "Zorblax: the crossing")
             pane.open(("article", 999))
             self.assertEqual(shown[-1], "Not found")
+        finally:
+            window.destroy()
+
+    def test_an_article_is_made_off_the_main_loop(self):
+        """Each film's file was looked for in the DVD's copy on the main loop, for good
+        once the share it was on had gone: what takes longer than a moment is shown when
+        it comes, the newest asked for alone."""
+        from assistant.ui.article_view import ArticlePane
+        release = threading.Event()
+        self.addCleanup(release.set)
+        encyclopedia = self.imported()
+        article = encyclopedia.article
+
+        def slow(ident):
+            release.wait(20)
+            return article(ident)
+
+        shown = []
+        pane = ArticlePane(encyclopedia, on_change=lambda *a: shown.append(a[2]))
+        window = Gtk.Window()
+        window.add(pane)
+        try:
+            with mock.patch.object(encyclopedia, "article", side_effect=slow):
+                started = time.monotonic()
+                pane.open(("article", 1))
+                self.assertLess(time.monotonic() - started, pane.PAGE_WAIT + 1)
+                self.assertEqual(shown, [])
+                self.assertEqual(pane.current, ("article", 1))
+                release.set()
+                self.assertTrue(support.pump(lambda: shown, 10))
+            self.assertEqual(shown, ["Zorblax"])
         finally:
             window.destroy()
 

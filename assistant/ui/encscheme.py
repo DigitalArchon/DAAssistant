@@ -25,10 +25,11 @@ import html
 import os
 import re
 
-from .. import gtkcompat, paths
+from .. import disk, gtkcompat, paths
 from gi.repository import Gio, GLib
 
 from ..reference import ruffle
+from ..reference.files import open_file
 
 if gtkcompat.has_webkit():
     from gi.repository import WebKit2
@@ -37,6 +38,11 @@ else:  # pragma: no cover
 
 SCHEME = "enc"
 _SWF = re.compile(r"^[\w-]+\.swf$", re.I)
+# The most of an animation read: the DVD's are a few hundred kilobytes, and one read
+# whole was any file at all of the size it had.
+MAX_SWF = 64 * 1024 * 1024
+# How long a picture or an animation is given to be read (_on_request).
+REQUEST_SECONDS = disk.SHARE_SECONDS
 
 _encyclopedia = None
 _context = None
@@ -94,8 +100,11 @@ def resolve(uri, encyclopedia=None):
         if rest.startswith("swf/") and _SWF.match(rest[4:]):
             found = encyclopedia.media_path(rest[4:])
             if found:
-                with open(found, "rb") as f:
-                    return f.read(), "application/x-shockwave-flash"
+                with open_file(found) as f:
+                    data = f.read(MAX_SWF + 1)
+                if len(data) > MAX_SWF:
+                    return None         # no animation on the DVD is near this size
+                return data, "application/x-shockwave-flash"
             return None
         if _SWF.match(rest):
             return flash_page(rest).encode("utf-8"), "text/html"
@@ -103,19 +112,34 @@ def resolve(uri, encyclopedia=None):
 
 
 def _on_request(request):
+    """WebKit's request for an enc:// address, asked on the main loop: answered from a
+    thread of its own (offloop.run), as the DVD's pictures and animations are read from
+    its copy, which may be on a share - each was read on the main loop, and the first
+    picture on a share that had gone froze the app for good. One that has not answered
+    in disk.SHARE_SECONDS is answered "not found", and what it brings later let go of."""
+    from .. import offloop
+    uri = request.get_uri()
+
+    def failed(error):
+        print(f"[enc] {uri}: {error}")    # an unreadable DVD must not take the view down
+        _finish(request, uri, None)
+
+    offloop.run(lambda: resolve(uri), lambda found: _finish(request, uri, found), failed,
+                seconds=REQUEST_SECONDS, what="The encyclopedia's DVD folder",
+                name="da-assistant-enc")
+
+
+def _finish(request, uri, found):
     try:
-        found = resolve(request.get_uri())
-    except Exception as e:      # an unreadable DVD must not take the view down
-        found = None
-        print(f"[enc] {request.get_uri()}: {e}")
-    if found is None:
-        request.finish_error(GLib.Error.new_literal(
-            Gio.io_error_quark(), f"Not found: {request.get_uri()}",
-            int(Gio.IOErrorEnum.NOT_FOUND)))
-        return
-    data, mime = found
-    stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
-    request.finish(stream, len(data), mime)
+        if found is None:
+            request.finish_error(GLib.Error.new_literal(
+                Gio.io_error_quark(), f"Not found: {uri}", int(Gio.IOErrorEnum.NOT_FOUND)))
+            return
+        data, mime = found
+        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
+        request.finish(stream, len(data), mime)
+    except Exception as e:  # noqa: BLE001 - its view closed meanwhile, say
+        print(f"[enc] {uri} not answered: {e!r}")
 
 
 FLASH_CSP = ("default-src 'none'; script-src enc: 'unsafe-inline' 'wasm-unsafe-eval'; "

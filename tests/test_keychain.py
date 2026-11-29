@@ -448,6 +448,26 @@ class ALockedKeyring(unittest.TestCase):
             config.secrets_again()                          # as _keyring_answered
             self.assertTrue(app._require_api_key())
 
+    def test_the_start_says_it_is_locked_and_not_that_no_key_is_set(self):
+        """The start's notice said the keyring is locked, then, as for a first run, "No
+        API key is set for NanoGPT. Add it in Settings": the keys may be there."""
+        from unittest import mock
+
+        from assistant import app as app_module
+        config = Config(self.path, keychain=SystemKeychain())
+        app = app_module.Assistant.__new__(app_module.Assistant)
+        app.config = config
+        told = []
+        with mock.patch.object(app_module.GLib, "idle_add", lambda fn, *a: told.append((fn, a))), \
+                mock.patch.object(app_module.proxy, "refusal", lambda: None):
+            app._tell_start()
+        self.assertEqual(len(told), 1)
+        fn, args = told[0]
+        self.assertEqual(fn.__name__, "_startup_notice")
+        self.assertIn("The keyring is locked", args[0])
+        self.assertIn("asks for its password when you first use the assistant", args[0])
+        self.assertEqual(self.ring.prompts, [])
+
     def test_whether_it_is_locked_is_asked_without_unlocking_it(self):
         import secretstorage
         from keyring.backends import SecretService

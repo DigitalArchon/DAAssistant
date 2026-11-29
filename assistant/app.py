@@ -85,6 +85,12 @@ class Assistant:
         # - or the shell's extension - up yet.
         GLib.timeout_add_seconds(5, self._check_tray)
 
+        self._tell_start()
+
+    def _tell_start(self):
+        """What the start has to say, in one notice: a config or proxy problem, the
+        keyring's, and the first-run hint where nothing can be sent yet - but not while
+        a locked keyring holds the keys back (they may well be there)."""
         # One notice for all of it: each notification replaces the last, so a keyring
         # problem shown first was gone the moment the first-run hint arrived.
         problems = []
@@ -106,8 +112,11 @@ class Assistant:
         elif self.config.keychain_error:
             problems.append(f"{self.config.keychain_error} API keys, and passwords in "
                             "addresses, cannot be kept between runs.")
-        if providers.unready(self.config):
+        if providers.unready(self.config) and not self._keyring_locked():
             GLib.idle_add(self._first_run_hint, problems)
+        elif providers.unready(self.config):
+            # its keys may well be there, held back: not "no API key is set"
+            GLib.idle_add(self._startup_notice, " ".join(problems))
         else:
             if problems:
                 GLib.idle_add(self._startup_notice, " ".join(problems))

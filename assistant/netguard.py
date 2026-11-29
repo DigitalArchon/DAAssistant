@@ -36,6 +36,7 @@ machine or its network.
 
 import ipaddress
 import re
+import time
 from urllib.parse import urljoin, urlparse
 
 try:
@@ -61,6 +62,10 @@ MAX_ERROR_BYTES = 64 * 1024
 ACCEPT_ENCODING = "gzip, deflate"
 _ASKED_CODINGS = ("gzip", "deflate", "identity")
 _READ_PIECE = 64 * 1024
+# How long a body read whole may take in all, once its answer has begun: the request's
+# own read timeout, and at least BODY_SECONDS. Each read of it had the timeout alone, so
+# that a server sending a byte now and then held its caller for as long as it liked.
+BODY_SECONDS = 30
 
 LOCAL_NAMES = ("localhost",)
 LOCAL_SUFFIXES = (".localhost", ".local")
@@ -473,7 +478,7 @@ def session(follow=False):
                                   f"which was not asked for; it was not read",
                                   request=request, response=response)
             if not streamed or response.status_code >= 300:
-                _read_whole(response)
+                _read_whole(response, _within(kwargs.get("timeout")))
             response.json = lambda **_kwargs: _json_of(response)
             return response
 
@@ -489,17 +494,37 @@ def _unasked_coding(headers):
     return None
 
 
-def _read_whole(response):
+def _within(timeout):
+    """How long a body read whole may take in all, for a request given `timeout` (a
+    number, (connect, read) or None)."""
+    if isinstance(timeout, tuple):
+        timeout = timeout[-1] if timeout else None
+    try:
+        return max(float(timeout), BODY_SECONDS) if timeout is not None else 4 * BODY_SECONDS
+    except (TypeError, ValueError):
+        return 4 * BODY_SECONDS
+
+
+def _read_whole(response, within=None):
     """`response`'s body, read once and kept (requests' `_content`): at most
     MAX_BODY_BYTES unpacked for one that answered, TooLarge past it with nothing more
-    read; at most MAX_ERROR_BYTES of an error's or a redirect's, the rest left unread."""
+    read; at most MAX_ERROR_BYTES of an error's or a redirect's, the rest left unread.
+    All of it within `within` seconds (_within): a ReadTimeout once that has passed."""
+    import requests
     if response._content_consumed or response._content is not False:
         return                          # read already, or given whole
     cut = response.status_code >= 300
     limit = MAX_ERROR_BYTES if cut else MAX_BODY_BYTES
     most = limit if cut else limit + 1  # one byte too many says it is too large
+    deadline = time.monotonic() + (within if within is not None else _within(None))
     body = bytearray()
     while len(body) < most:
+        if time.monotonic() > deadline:
+            response.close()
+            raise requests.exceptions.ReadTimeout(
+                f"{shown(response.url)} did not finish sending its answer within "
+                f"{within if within is not None else _within(None):g} seconds; it was "
+                f"not read further", response=response)
         piece = _read_piece(response, min(_READ_PIECE, most - len(body)))
         if not piece:
             break

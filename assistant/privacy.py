@@ -90,6 +90,9 @@ ATTESTATION_TIMEOUT_SECONDS = 90
 # 504, about a minute) asked for once more, and Intel's and NVIDIA's checks, with room to
 # spare. From DA Toolkit's llm/tee.py (Nov 2026).
 ATTEMPT_SECONDS = 180
+# How long a request waits for another's attestation of the same model: as long as one
+# may take, and a little more.
+WAIT_BEHIND_SECONDS = ATTEMPT_SECONDS + 60
 PRIVATE_MODE_HOSTS = frozenset({"nano-gpt.com"})
 # How old a TEE/ model's attestation may grow, on the boot clock, before the next send
 # to it attests it again: an enclave restarted, moved or replaced since is found within
@@ -2418,8 +2421,13 @@ class PrivacySession:
             if not waiting:
                 attesting = self._attesting[model] = _Attesting()
         if waiting:
-            # Another thread is attesting this model: its answer is this one's too.
-            attesting.done.wait()
+            # Another thread is attesting this model: its answer is this one's too -
+            # waited for as long as an attestation may take, and a little more, not for
+            # good.
+            if not attesting.done.wait(WAIT_BEHIND_SECONDS):
+                raise PrivacyError(f"{model}'s attestation for another request did not "
+                                   f"end within {ATTEMPT_SECONDS / 60:g} minutes; nothing "
+                                   f"was sent")
             if attesting.error is not None:
                 raise attesting.error
             if attesting.attestation is None:

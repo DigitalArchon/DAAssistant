@@ -100,5 +100,76 @@ class FetchesAreHeldToTheAttestationsTime(unittest.TestCase):
         self.assertEqual(seen, {"intel": 1234.5, "nvidia": 1234.5})
 
 
+class EveryWaitHasALimit(unittest.TestCase):
+    """Never-freeze, Nov 2026: what an attestation waits for, it waits for with a limit -
+    a body read whole, the SDK's whole verification, another request's attestation of
+    the same model or enclave."""
+
+    def test_a_body_that_trickles_in_is_given_up_on_in_its_time(self):
+        import requests
+
+        from assistant import netguard
+
+        class Trickle:
+            stream = True
+
+            def read(self, amount, decode_content=True):
+                time.sleep(0.05)
+                return b"x"                 # a byte now and then, for ever
+
+            def close(self):
+                pass
+
+            def release_conn(self):
+                pass
+
+        response = requests.Response()
+        response.status_code, response.url, response.raw = 200, "https://x.test/", Trickle()
+        started = time.monotonic()
+        with self.assertRaises(requests.exceptions.ReadTimeout):
+            netguard._read_whole(response, within=0.3)
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(netguard._within((10, 300)), 300)
+        self.assertEqual(netguard._within(5), netguard.BODY_SECONDS)
+
+    def test_the_sdks_verification_is_given_up_on_in_its_time(self):
+        import threading
+
+        from assistant import sealed
+        from assistant.privacy import PrivacyError
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(sealed, "bundle_verify",
+                               side_effect=lambda *a, **k: release.wait(20)), \
+                mock.patch.object(sealed, "VERIFY_SECONDS", 0.3):
+            started = time.monotonic()
+            with self.assertRaises(PrivacyError):
+                sealed.tinfoil_verify("https://nano-gpt.com/relay", "secret")
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_another_requests_attestation_is_waited_for_in_its_time(self):
+        from assistant import sealed
+        from assistant.privacy import PrivacyError
+        enclave = sealed.Enclave("https://nano-gpt.com/relay", verifier=lambda *a: None)
+        enclave._lock.acquire()             # another request's, stuck
+        self.addCleanup(enclave._lock.release)
+        with mock.patch.object(sealed, "WAIT_BEHIND_SECONDS", 0.3):
+            started = time.monotonic()
+            with self.assertRaises(PrivacyError):
+                enclave.current()
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_a_tee_models_attestation_under_way_is_waited_for_in_its_time(self):
+        from assistant import privacy
+        session = privacy.PrivacySession("https://nano-gpt.com/api/v1/chat/completions",
+                                         "k", "TEE/kimi-k3", "TEE/kimi-k3")
+        session._attesting["TEE/kimi-k3"] = privacy._Attesting()    # another's, stuck
+        with mock.patch.object(privacy, "WAIT_BEHIND_SECONDS", 0.3):
+            started = time.monotonic()
+            with self.assertRaises(privacy.PrivacyError):
+                session.ensure("TEE/kimi-k3")
+        self.assertLess(time.monotonic() - started, 1.5)
+
+
 if __name__ == "__main__":
     unittest.main()

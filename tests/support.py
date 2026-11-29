@@ -84,3 +84,45 @@ def settled_manager():
             pump(lambda: self._desktop_job is None, 20)
 
     return Settled
+
+
+class FakeBoard:
+    """A Gtk.Clipboard of a test's own, answering at once the requests the app makes of
+    one (clipboard._request): its text, its picture, and the targets that say what it
+    holds. GTK's wait_for_* are not asked: they waited 30 s for an owner that did not
+    answer."""
+
+    def __init__(self, text=None, image=False, uris=False, pixbuf=None, answers=True):
+        self.text, self.image, self.uris, self.pixbuf = text, image, uris, pixbuf
+        self.answers = answers          # False: an owner that never answers
+        self.asked = []
+
+    def targets(self):
+        names = []
+        if self.text:
+            names += ["UTF8_STRING", "text/plain"]
+        if self.image or self.pixbuf is not None:
+            names.append("image/png")
+        if self.uris:
+            names.append("text/uri-list")
+        return names
+
+    def _answer(self, what, callback, value, data):
+        self.asked.append(what)
+        if self.answers:
+            callback(self, value, *data)
+
+    def request_text(self, callback, *data):
+        self._answer("text", callback, self.text, data)
+
+    def request_image(self, callback, *data):
+        self._answer("image", callback, self.pixbuf, data)
+
+    def request_targets(self, callback, *data):
+        self._answer("targets", callback, self.targets(), data)
+
+    def wait_for_text(self):
+        raise AssertionError("GTK's wait_for_text is not asked")
+
+    wait_for_image = wait_is_image_available = wait_is_uris_available = \
+        wait_is_text_available = wait_for_text

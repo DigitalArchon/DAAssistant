@@ -107,6 +107,36 @@ class AProbeThatDoesNotAnswer(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.2)
 
 
+class AClipboardWhoseOwnerDoesNotAnswer(unittest.TestCase):
+    """GTK's wait_for_text, wait_is_image_available and the rest waited 30 s each, one
+    after the other, for an owner that did not answer - an app stuck with its clipboard
+    still its own - and a reader killed at its time was then waited for with no limit."""
+
+    def test_a_read_is_over_in_its_time(self):
+        from assistant import clipboard
+        board = support.FakeBoard("never given", answers=False)
+        with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=board), \
+                mock.patch.object(clipboard.session, "session_type", return_value="x11"), \
+                mock.patch.object(clipboard.shutil, "which", lambda name: None), \
+                mock.patch.object(clipboard, "READ_SECONDS", 1.5), \
+                mock.patch.object(clipboard, "GTK_SECONDS", 0.5):
+            started = time.monotonic()
+            self.assertEqual(clipboard.get_text(), (None, "empty"))
+            self.assertLess(time.monotonic() - started, 2.5)
+            started = time.monotonic()
+            self.assertEqual(clipboard.offers(board), (False, False))
+            self.assertLess(time.monotonic() - started, 1.0)
+        self.assertIn("text", board.asked)
+
+    def test_a_reader_whose_output_stays_open_is_let_go_of(self):
+        from assistant import clipboard
+        started = time.monotonic()
+        # Killed at its time; the sleep it started holds its output open.
+        self.assertIsNone(clipboard._run(["sh", "-c", "sleep 8 & exec sleep 30"],
+                                         timeout=0.5))
+        self.assertLess(time.monotonic() - started, 0.5 + procs.END_SECONDS + 1.5)
+
+
 class TheDesktopsKeybindings(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

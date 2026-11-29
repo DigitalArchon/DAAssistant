@@ -35,9 +35,10 @@ import shutil
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 
 from . import gtkcompat  # noqa: F401  (pins GI versions)
-from . import APP_NAME, hostenv, session
+from . import APP_NAME, hostenv, procs, session
 from gi.repository import Gdk, GLib, Gtk
 
 FALLBACKS = [
@@ -64,6 +65,96 @@ TEXT_LIMIT = 8 * 1024 * 1024
 IMAGE_LIMIT = 64 * 1024 * 1024
 
 
+# How long one read - of the clipboard, the highlighted text or a picture, every reader
+# asked in turn - may take in all, and how long the clipboard's owner is given to answer
+# GTK. GTK's own wait_for_text and the rest waited 30 seconds for an owner that did not
+# answer, each, one after the other - an app stuck, its clipboard still its own - and a
+# Translate, a Look up or a paste waited with them. A read that is over says what it
+# found by then, which is nothing.
+READ_SECONDS = 5.0
+GTK_SECONDS = 2.0
+_deadline = None            # time.monotonic() by which the read under way is over
+
+
+@contextmanager
+def _reading():
+    """One read, READ_SECONDS at most for all of it - nested reads share it."""
+    global _deadline
+    outer = _deadline is not None
+    if not outer:
+        _deadline = time.monotonic() + READ_SECONDS
+    try:
+        yield
+    finally:
+        if not outer:
+            _deadline = None
+
+
+def _left(most):
+    """How long the next step of the read under way may take: `most`, or less, what is
+    left of its READ_SECONDS; 0 once that is over."""
+    if _deadline is None:
+        return most
+    return max(0.0, min(most, _deadline - time.monotonic()))
+
+
+def _request(board, method):
+    """GTK's answer to board.`method`(callback) - request_text, request_image,
+    request_targets - with the main loop kept turning, as GTK's wait_for_* turns it (the
+    owner may be this very app), until it comes: GTK_SECONDS at most, and no more than
+    the read has left. None when it has not come by then; GTK's answer, if it comes
+    later, is let go of."""
+    wait = _left(GTK_SECONDS)
+    if wait <= 0:
+        return None
+    box = []
+
+    def answered(_board, value, *_rest):
+        box.append(value)
+
+    getattr(board, method)(answered)
+    deadline = time.monotonic() + wait
+    context = GLib.MainContext.default()
+    while not box and time.monotonic() < deadline:
+        if not context.iteration(False):
+            time.sleep(0.005)
+    return box[0] if box else None
+
+
+def _targets(board):
+    """The names of what `board` offers (its targets: "UTF8_STRING", "image/png",
+    "text/uri-list"), asked as _request asks; () for no answer."""
+    atoms = _request(board, "request_targets") or ()
+    names = set()
+    for atom in atoms if isinstance(atoms, (list, tuple)) else ():
+        name = atom.name() if hasattr(atom, "name") else atom
+        names.add(str(name))
+    return names
+
+
+def _offers_image(board):
+    return any(name.startswith("image/") for name in _targets(board))
+
+
+def _offers_uris(board):
+    return "text/uri-list" in _targets(board)
+
+
+def offers(board):
+    """(whether `board` offers text, whether it offers a picture) - for a paste to
+    decide what to take, without waiting on an owner that does not answer (GTK_SECONDS
+    at most). (False, False) for no answer."""
+    with _reading():
+        names = _targets(board)
+    text = bool(names & _TEXT_TARGETS) or any(name.startswith("text/plain")
+                                                for name in names)
+    return text, any(name.startswith("image/") for name in names)
+
+
+_TEXT_TARGETS = {"UTF8_STRING", "STRING", "TEXT", "COMPOUND_TEXT", "text/plain",
+                 "text/plain;charset=utf-8"}
+
+
 class _TooLarge(Exception):
     """A reader had more to give than its limit, the number of bytes in args[0]."""
 
@@ -87,6 +178,9 @@ def _run(argv, timeout=3, binary=False):
     100 MB on the clipboard took the app from 85 MB to 372 MB, and 300 MB had it killed
     under a 900 MB limit. What it says on stderr is not wanted, and not kept."""
     limit = IMAGE_LIMIT if binary else TEXT_LIMIT
+    timeout = _left(timeout)
+    if timeout <= 0:
+        return None                     # the read's time is up: not asked
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=hostenv.host_env())
@@ -115,18 +209,23 @@ def _run(argv, timeout=3, binary=False):
     timer.start()
     context = GLib.MainContext.default()
     serve = threading.current_thread() is threading.main_thread()
-    while reader.is_alive():
+    # Killed at its time, a reader is given procs.END_SECONDS more to go, and then let
+    # go of: one that cannot be ended was waited for, and with it whatever asked.
+    end_by = time.monotonic() + timeout + procs.END_SECONDS
+    while reader.is_alive() and time.monotonic() < end_by:
         if not (serve and context.iteration(False)):
             reader.join(0.01)
     timer.cancel()
+    if reader.is_alive():
+        procs.end(proc, close=False)    # its output is the reading thread's to close
+        return None
     if len(out) > limit:
         proc.kill()
     proc.stdout.close()
     try:
-        proc.wait(timeout)
+        proc.wait(procs.END_SECONDS)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
+        procs.end(proc)
     if len(out) > limit:
         raise _TooLarge(limit)
     if ended:
@@ -198,8 +297,8 @@ def _current(selection):
 
 
 def _gtk_text(board):
-    text = _bounded(board.wait_for_text())
-    return text if text and text.strip() else None
+    text = _bounded(_request(board, "request_text"))
+    return text if isinstance(text, str) and text.strip() else None
 
 
 def _limited(what, read, nothing):
@@ -238,7 +337,8 @@ def get_text():
     _fresh = None
     _reading_text = True
     try:
-        return _limited("the clipboard", _get_text, (None, "empty"))
+        with _reading():
+            return _limited("the clipboard", _get_text, (None, "empty"))
     finally:
         _reading_text = False
 
@@ -263,7 +363,7 @@ def _get_text():
 
     # A picture before Klipper: asked about a copied image, Klipper answers with a line
     # describing it, which read as the text to translate.
-    if (not wayland and clipboard.wait_is_image_available()) or get_image() is not None:
+    if (not wayland and _offers_image(clipboard)) or get_image() is not None:
         return None, "image"
     if _too_large is not None:              # a picture, larger than is taken in
         raise _TooLarge(_too_large[1])
@@ -280,10 +380,10 @@ def _get_text():
         text = _gtk_text(clipboard)
         if text:
             return text, "text"
-        if clipboard.wait_is_image_available():
+        if _offers_image(clipboard):
             return None, "image"
 
-    if current and clipboard.wait_is_uris_available():
+    if current and _offers_uris(clipboard):
         return None, "file"
     return None, "empty"
 
@@ -294,7 +394,8 @@ def get_selection():
     on Wayland the tools first, and GTK only while one of the app's windows has focus,
     its selection being stale at any other time. None too for more than a read takes
     in, as unreadable_hint then says."""
-    return _limited("the highlighted text", _get_selection, None)
+    with _reading():
+        return _limited("the highlighted text", _get_selection, None)
 
 
 def _get_selection():
@@ -367,7 +468,8 @@ def get_image():
     kept, _fresh = _fresh, None
     if kept is not None and time.monotonic() - kept[1] < FRESH_FOR:
         return kept[0]
-    image = _limited("the clipboard", _get_image, None)
+    with _reading():
+        image = _limited("the clipboard", _get_image, None)
     if _reading_text and image is not None:
         _fresh = (image, time.monotonic())
         GLib.idle_add(_forget, _fresh)
@@ -381,8 +483,8 @@ def _get_image():
     wayland = _wayland()
 
     def from_gtk():
-        pixbuf = clipboard.wait_for_image()
-        if pixbuf is None:
+        pixbuf = _request(clipboard, "request_image")
+        if pixbuf is None or not hasattr(pixbuf, "get_pixels"):
             return None
         width, height = pixbuf.get_width(), pixbuf.get_height()
         mode = "RGBA" if pixbuf.get_has_alpha() else "RGB"

@@ -147,9 +147,7 @@ class ClipboardThatIsNotText(unittest.TestCase):
         self.assertEqual(argv[argv.index("--type") + 1], "text")
 
     def test_undecodable_output_is_not_an_exception(self):
-        gtk_clipboard = mock.Mock()
-        gtk_clipboard.wait_for_text.return_value = None
-        gtk_clipboard.wait_is_image_available.return_value = True
+        gtk_clipboard = support.FakeBoard(image=True)
         # A reader that hands back a PNG where text was asked for.
         png = [([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\x89PNG\\r\\n')"],
                 "wl-paste")]
@@ -390,21 +388,7 @@ class SpectacleCancellationIsNotAFailure(unittest.TestCase):
         self.assertEqual(self._select(0, "", write=True).size, (4, 4))
 
 
-class FakeClipboard:
-    def __init__(self, text=None, image=False, uris=False):
-        self.text, self.image, self.uris = text, image, uris
-
-    def wait_for_text(self):
-        return self.text
-
-    def wait_for_image(self):
-        return None
-
-    def wait_is_image_available(self):
-        return self.image
-
-    def wait_is_uris_available(self):
-        return self.uris
+FakeClipboard = support.FakeBoard
 
 
 def _fake_gtk(board):

@@ -1889,10 +1889,13 @@ class ChatWindow(Gtk.Window):
     def _on_entry_paste(self, entry):
         """Ctrl+V, or Paste from the box's menu: a picture on the clipboard, and no
         text, is attached - through the black-out editor - rather than pasting nothing."""
-        board = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-        if board.wait_is_text_available() or not board.wait_is_image_available():
-            return
         from .. import clipboard
+        board = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        # Asked without waiting on an owner that does not answer: GTK's wait_is_*
+        # waited 30 seconds each for one (clipboard.offers).
+        text, picture = clipboard.offers(board)
+        if text or not picture:
+            return
         image = clipboard.get_image()
         if image is None:
             if clipboard.read_too_much():

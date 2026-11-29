@@ -30,15 +30,13 @@ def ran(stdout, returncode=0):
 
 class ReadingTheSelection(unittest.TestCase):
     def test_gtks_primary_selection_first(self):
-        primary = mock.Mock()
-        primary.wait_for_text.return_value = "Guten Tag"
+        primary = support.FakeBoard("Guten Tag")
         with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=primary), \
                 mock.patch.object(clipboard.session, "session_type", return_value="x11"):
             self.assertEqual(clipboard.get_selection(), "Guten Tag")
 
     def test_on_wayland_without_focus_the_tools_read_it(self):
-        primary = mock.Mock()
-        primary.wait_for_text.return_value = None
+        primary = support.FakeBoard(None)
         with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=primary), \
                 mock.patch.object(clipboard.shutil, "which",
                                   lambda name: name == "wl-paste"), \
@@ -47,8 +45,7 @@ class ReadingTheSelection(unittest.TestCase):
         self.assertIn("--primary", run.call_args[0][0])
 
     def test_nothing_highlighted_is_none(self):
-        primary = mock.Mock()
-        primary.wait_for_text.return_value = ""
+        primary = support.FakeBoard("")
         with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=primary), \
                 mock.patch.object(clipboard.shutil, "which", lambda name: None):
             self.assertIsNone(clipboard.get_selection())
@@ -61,11 +58,7 @@ class NothingStaleOnWayland(unittest.TestCase):
     as the clipboard, and nothing said otherwise; GTK is asked now only while current."""
 
     def read(self, focused, text="copied an hour ago", ours=False):
-        board = mock.Mock()
-        board.wait_for_text.return_value = text
-        board.wait_is_image_available.return_value = False
-        board.wait_is_uris_available.return_value = True
-        board.wait_for_image.return_value = None
+        board = support.FakeBoard(text, uris=True)
         with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=board), \
                 mock.patch.object(clipboard.session, "session_type",
                                   return_value="wayland"), \
@@ -83,8 +76,7 @@ class NothingStaleOnWayland(unittest.TestCase):
         self.assertIsNone(selection)
         self.assertIsNone(image)
         self.assertIn("Install wl-clipboard", hint)       # what app.py says with "empty"
-        board.wait_for_text.assert_not_called()
-        board.wait_is_uris_available.assert_not_called()
+        self.assertEqual(board.asked, [], "GTK not asked")
 
     def test_with_one_focused_what_gtk_says_is_current(self):
         text, selection, _image, _hint, _board = self.read(focused=True, text="just now")
@@ -122,10 +114,7 @@ class ReadsHaveALimit(unittest.TestCase):
             self.assertEqual(raised.exception.args[0], limit)
 
     def text_from(self, gtk_text=None, readers=(), session_type="x11"):
-        board = mock.Mock()
-        board.wait_for_text.return_value = gtk_text
-        board.wait_is_image_available.return_value = False
-        board.wait_is_uris_available.return_value = False
+        board = support.FakeBoard(gtk_text)
         with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=board), \
                 mock.patch.object(clipboard.session, "session_type",
                                   return_value=session_type), \
@@ -156,7 +145,8 @@ class ReadsHaveALimit(unittest.TestCase):
                 raise clipboard._TooLarge(clipboard.IMAGE_LIMIT)
             return None
 
-        with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=mock.Mock()), \
+        with mock.patch.object(clipboard.Gtk.Clipboard, "get",
+                               return_value=support.FakeBoard(None)), \
                 mock.patch.object(clipboard.session, "session_type",
                                   return_value="wayland"), \
                 mock.patch.object(clipboard.shutil, "which", lambda name: "/usr/bin/" + name), \
@@ -174,9 +164,7 @@ class ReadsHaveALimit(unittest.TestCase):
 
 class APictureIsNotKlippersDescriptionOfIt(unittest.TestCase):
     def test_a_copied_image_reads_as_one(self):
-        board = mock.Mock()
-        board.wait_for_text.return_value = None
-        board.wait_is_image_available.return_value = False
+        board = support.FakeBoard(None)
         with mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=board), \
                 mock.patch.object(clipboard.shutil, "which", lambda name: None), \
                 mock.patch.object(clipboard, "get_image", return_value=Image.new("RGB", (4, 4))), \
@@ -340,10 +328,7 @@ class APictureIsReadOnce(unittest.TestCase):
         Image.new("RGB", (6, 4), (0, 128, 255)).save(buf, "PNG")
         self.png = buf.getvalue()
         self.reads = []
-        board = mock.Mock()
-        board.wait_for_text.return_value = None
-        board.wait_is_image_available.return_value = False
-        board.wait_is_uris_available.return_value = False
+        board = support.FakeBoard(None)
         for patch in (mock.patch.object(clipboard.Gtk.Clipboard, "get", return_value=board),
                       mock.patch.object(clipboard.session, "session_type",
                                         return_value="wayland"),

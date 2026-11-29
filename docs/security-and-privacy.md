@@ -2,7 +2,7 @@
 
 How DA Assistant handles your security and privacy: what leaves your computer, where it
 goes and when, what is kept on it, and what the app cannot protect you from. It describes
-the app as of 4.6.0. The [manual](../MANUAL.md) says how to use each part; this document
+the app as of 4.7.0. The [manual](../MANUAL.md) says how to use each part; this document
 explains what each part does with your data, and points to the manual for the details.
 
 ## In short

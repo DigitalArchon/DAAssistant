@@ -3397,6 +3397,37 @@ class Sealed(unittest.TestCase):
                 b'data: {"id":"c1","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
                 b'data: [DONE]\n\n')
 
+    def test_a_cache_scope_that_is_not_64_hexadecimal_characters_sends_nothing(self):
+        """As the proxy holds it (preflight.js): its sha256 goes in a header, so one
+        malformed says the relay did not set up the cache's isolation. Until Dec 2026
+        only its length was checked."""
+        import httpx
+        posts = []
+
+        def client(scope):
+            def sent(request):
+                posts.append(request)
+                return httpx.Response(200, headers={"x-nanogpt-private-mode": "tinfoil"},
+                                      content=self.stream_body())
+            return sealed.PrivateModeClient(
+                API_URL, "k",
+                enclave=sealed.Enclave(sealed.relay_url(API_URL),
+                                       verifier=lambda *_a: self.verified()),
+                transport_factory=lambda key, route: httpx.MockTransport(sent),
+                preflight_client=httpx.Client(transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        200, json={"cacheScope": scope, "upstreamModel": "glm-5.3"}))))
+
+        for scope in ("zz" * 32, "0x" + "ab" * 31, "ab" * 31, "ab" * 32 + "c"):
+            with self.assertRaisesRegex(PrivacyError, "did not say where to send it"):
+                with client(scope).request(self.MODEL, {"messages": []}):
+                    self.fail(f"sent with the cache scope {scope!r}")
+        self.assertEqual(posts, [])
+        # Either case is hexadecimal, as the proxy's /i takes it.
+        with client("aB" * 32).request(self.MODEL, {"messages": []}) as response:
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(posts), 1)
+
     def test_the_sealed_request_goes_through_the_proxy_too(self):
         """httpx takes no proxy from the environment for a client given a transport of
         its own, so the sealed request - alone of the app's - went direct, from this

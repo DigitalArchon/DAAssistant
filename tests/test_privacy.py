@@ -3799,6 +3799,72 @@ class Sealed(unittest.TestCase):
         self.assertEqual(shown, [], "the plaintext stream was shown")
         self.assertIsNone(session.pop_receipt())
 
+    def test_a_redirect_through_the_real_ehbp_is_said_as_a_redirect(self):
+        """tinfoil-ehbp 0.7.1 refuses a 3xx to a sealed request itself, and said only
+        "the encrypted reply could not be opened: status 307 in response to an encrypted
+        request", as though a reply had come back and failed to open (until Dec 2026).
+        Through the transport the app uses, against a server that answers 307: said as a
+        redirect, where it pointed, refused unread."""
+        import httpx
+        from assistant import proxy
+        try:
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+            from ehbp.protocol import ENCAPSULATED_KEY_HEADER
+        except ImportError:
+            self.skipTest("Privacy Mode's client is not installed here")
+        url, seen = support.redirecting_server(self)
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        client = sealed.PrivateModeClient(
+            API_URL, "k",
+            enclave=sealed.Enclave(sealed.relay_url(API_URL),
+                                   verifier=lambda *_a: self.verified(key)),
+            preflight_client=httpx.Client(transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={"cacheScope": "c" * 64,
+                                                          "upstreamModel": "glm-5.3"}))))
+        unproxied = {name: "" for name in proxy.VARIABLES + ("NO_PROXY", "no_proxy")}
+        with mock.patch.dict(os.environ, unproxied), \
+                mock.patch.object(sealed.PrivateModeClient, "endpoint", url), \
+                self.assertRaisesRegex(PrivacyError, r"redirected \(HTTP 307\) to "
+                                       r"https://elsewhere\.example/next, which was not "
+                                       r"followed.* The sealed request was refused "
+                                       r"unread$") as caught:
+            with client.request(self.MODEL, {"messages": [{"role": "user",
+                                                           "content": "hi"}]}):
+                self.fail("a 307 was opened")
+        self.assertNotIn("could not be opened", str(caught.exception))
+        self.assertNotIn("plaintext", str(caught.exception))
+        self.assertEqual(len(seen), 1)
+        self.assertIn(ENCAPSULATED_KEY_HEADER.lower(), seen[0], "the request went unsealed")
+
+    def test_a_redirect_ehbp_refuses_itself_is_said_as_a_redirect(self):
+        """Where EHBP refuses the 3xx before the app's own transport could (any transport
+        without its check): still a redirect, not followed, refused unread."""
+        import httpx
+        try:
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+            from ehbp import EHBPTransport
+        except ImportError:
+            self.skipTest("Privacy Mode's client is not installed here")
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        relay = httpx.MockTransport(lambda request: httpx.Response(
+            307, headers={"location": "https://elsewhere.example/next",
+                          "x-nanogpt-private-mode": "tinfoil"},
+            content=self.stream_body()))
+        client = sealed.PrivateModeClient(
+            API_URL, "k",
+            enclave=sealed.Enclave(sealed.relay_url(API_URL),
+                                   verifier=lambda *_a: self.verified(key)),
+            transport_factory=lambda key, route: EHBPTransport.from_public_key_hex(
+                key, inner=relay),
+            preflight_client=httpx.Client(transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={"cacheScope": "c" * 64,
+                                                          "upstreamModel": "glm-5.3"}))))
+        with self.assertRaisesRegex(PrivacyError, r"redirected \(HTTP 307\).* The sealed "
+                                                  r"request was refused unread$") as caught:
+            with client.request(self.MODEL, {"messages": []}):
+                self.fail("a 307 was opened")
+        self.assertNotIn("could not be opened", str(caught.exception))
+
     def test_a_redirect_of_the_preflight_is_not_followed_and_says_where(self):
         """The preflight carries the key, and httpx follows no redirect; but a 3xx read as
         "not JSON". Now it says where nano-gpt's relay pointed, its password not shown,

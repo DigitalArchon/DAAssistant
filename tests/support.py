@@ -167,3 +167,48 @@ class FakeBoard:
 
     wait_for_image = wait_is_image_available = wait_is_uris_available = \
         wait_is_text_available = wait_for_text
+
+
+def redirecting_server(test, location="https://elsewhere.example/next"):
+    """A server on this machine answering every POST with a 307 to `location`, a
+    plaintext stream after it, marked as Private Mode: what a relay that redirects a
+    sealed request might send. Each request's body is read whole first, so the answer is
+    never cut off by a reset. Returns its address and the headers of each request, as it
+    got them; stopped when `test` ends."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Redirecting(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append({name.lower(): value for name, value in self.headers.items()})
+            if self.headers.get("Content-Length"):
+                self.rfile.read(int(self.headers["Content-Length"]))
+            else:                                   # chunked: EHBP streams its frames
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if not size:
+                        self.rfile.readline()
+                        break
+                    self.rfile.read(size)
+                    self.rfile.readline()
+            body = (b'data: {"choices":[{"delta":{"content":"the plaintext"}}]}\n\n'
+                    b"data: [DONE]\n\n")
+            self.send_response(307)
+            self.send_header("Location", location)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("x-nanogpt-private-mode", "tinfoil")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions", seen

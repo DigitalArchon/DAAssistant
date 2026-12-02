@@ -304,6 +304,47 @@ class OneRequest(unittest.TestCase):
                 with self.assertRaisesRegex(PrivacyError, why):
                     read(client)
 
+    def test_a_redirect_through_the_real_ehbp_is_said_as_a_redirect(self):
+        """Through the transport the app uses (sealed._sealing_transport, tinfoil-ehbp
+        0.7.1 under it) against a server that answers 307: a redirect, where it pointed,
+        refused unread. 0.7.1 alone said "the encrypted reply could not be opened"
+        (until Dec 2026)."""
+        import dataclasses
+
+        import httpx
+        from assistant import proxy
+        try:
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+            from ehbp import EHBPTransport
+        except ImportError:
+            self.skipTest("Privacy Mode's client is not installed here")
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        attested = lambda: dataclasses.replace(verified(), hpke_public_key=key)  # noqa: E731
+        url, seen = support.redirecting_server(self)
+        client, _calls = direct(None, verifier=attested)
+        client._transport_factory = sealed._sealing_transport
+        unproxied = {name: "" for name in proxy.VARIABLES + ("NO_PROXY", "no_proxy")}
+        with mock.patch.dict(os.environ, unproxied), \
+                mock.patch.object(TinfoilDirectClient, "endpoint", url), \
+                self.assertRaisesRegex(PrivacyError, r"redirected \(HTTP 307\) to "
+                                       r"https://elsewhere\.example/next, which was not "
+                                       r"followed.* The sealed request was refused "
+                                       r"unread$") as caught:
+            read(client)
+        self.assertNotIn("could not be opened", str(caught.exception))
+        self.assertEqual(len(seen), 1)
+
+        # And where EHBP refuses it first, on a transport without the app's own check.
+        client, _calls = direct(None, verifier=attested)
+        client._transport_factory = lambda key, route: EHBPTransport.from_public_key_hex(
+            key, inner=httpx.MockTransport(lambda request: httpx.Response(
+                307, headers={"location": "https://elsewhere.example/next"},
+                content=stream_body())))
+        with self.assertRaisesRegex(PrivacyError, r"redirected \(HTTP 307\).* The sealed "
+                                                  r"request was refused unread$") as caught:
+            read(client)
+        self.assertNotIn("could not be opened", str(caught.exception))
+
     def test_a_stream_without_its_end_is_refused(self):
         import httpx
         client, _calls = direct(lambda request: httpx.Response(

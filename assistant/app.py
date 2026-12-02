@@ -506,7 +506,6 @@ class Assistant:
         handler = {
             "ask_anything": self.ask_anything,
             "translate_text": self.translate_text,
-            "translate_selection": self.translate_selection,
             "ocr_translate": self.ocr_translate,
             "query_text": self.query_text,
             "query_image": self.query_image,
@@ -1063,20 +1062,6 @@ class Assistant:
             system=lambda: prompts.translate_system(chosen["language"]),
             job="translates it", language=chosen,
             picture=lambda image: self.ocr_translate(image=image))
-
-    def translate_selection(self):
-        """Translate the highlighted text without copying it first: the primary
-        selection, what a middle click would paste."""
-        chosen = {"language": self.config.default_language}
-        self._start_clipboard(
-            "Translate selection", ask_prompt=False,
-            build=lambda text, _p: (
-                prompts.translate_text(text),
-                f"_Translate the selected text into {chosen['language']}._\n\n"
-                f"> {text[:400]}{'…' if len(text) > 400 else ''}"),
-            web_search_default=False,
-            system=lambda: prompts.translate_system(chosen["language"]),
-            job="translates it", source="selection", language=chosen)
 
     def query_text(self):
         language = self.config.default_language

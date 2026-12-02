@@ -15,8 +15,8 @@ allowed to tell us. Everything below exists to get an answer anyway:
               so it is the one that needs nothing installed.
 
 The highlighted text - X11's PRIMARY selection, what a middle click pastes, which
-Wayland keeps too - is read the same way (get_selection), for Translate selected text:
-nothing has to be copied first.
+Wayland keeps too - is read the same way (get_selection), for the user's own actions
+set to work on it (Settings > Actions): nothing has to be copied first.
 
 On Wayland GTK is asked last, not first. It hears of a new clipboard only while the app
 has focus, and otherwise answers with what it last heard - so once one of the app's
@@ -450,7 +450,7 @@ def unreadable_hint(selection=False):
     Only worth saying on Wayland without wl-paste or Klipper: everywhere else an empty
     clipboard really is empty. Klipper answers for the clipboard and not for the
     highlighted text, so for the `selection` only wl-paste counts: on KDE without
-    wl-clipboard, Translate selected text found "nothing highlighted" with text
+    wl-clipboard, a read of the highlighted text found "nothing highlighted" with text
     highlighted, and never said why (seen on the CachyOS test VM). Or, in any session,
     the read just made found more than it takes in (see _run).
     """

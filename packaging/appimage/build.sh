@@ -308,8 +308,8 @@ cat > "$W/AppDir/usr/share/metainfo/$APP_ID.metainfo.xml" <<XML
   <description>
     <p>
       A system-tray assistant that translates and answers questions about a screen
-      region, the clipboard or the highlighted text, using NanoGPT, OpenRouter, an Ollama
-      server of your own, or any other OpenAI-compatible chat API.
+      region or the clipboard, using NanoGPT, OpenRouter, an Ollama server of your own,
+      or any other OpenAI-compatible chat API.
     </p>
     <ul>
       <li>Translation, OCR and questions, from the tray or a global shortcut</li>

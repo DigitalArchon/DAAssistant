@@ -1,5 +1,6 @@
-"""Translate the highlighted text without copying it, and use a picture from the
-clipboard: pasted into a chat, or handed to the operation's image twin."""
+"""Read the highlighted text without copying it - for the user's own actions set to work
+on it - and use a picture from the clipboard: pasted into a chat, or handed to the
+operation's image twin."""
 
 import os
 import shutil
@@ -17,7 +18,7 @@ from assistant import gtkcompat  # noqa: F401,E402
 from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from assistant import app as app_module, clipboard, hotkeys, webkitguard  # noqa: E402
+from assistant import app as app_module, clipboard, webkitguard  # noqa: E402
 from assistant.app import Assistant  # noqa: E402
 from assistant.config import Config  # noqa: E402
 from assistant.ui import chat  # noqa: E402
@@ -172,19 +173,9 @@ class APictureIsNotKlippersDescriptionOfIt(unittest.TestCase):
             self.assertEqual(clipboard.get_text(), (None, "image"))
 
 
-class TheNewAction(unittest.TestCase):
-    def test_it_is_an_action_with_a_suggested_key_and_no_legacy_one(self):
-        self.assertIn("translate_selection", hotkeys.action_names())
-        self.assertEqual(hotkeys.LABELS["translate_selection"], "Translate selected text")
-        self.assertIn(("translate_selection", "Translate selected text",
-                       "<Control><Shift>0"), hotkeys.ACTIONS)
-        self.assertNotIn("translate_selection", hotkeys.LEGACY_KEYS)
-
-
 class StubApp:
     _start_clipboard = Assistant._start_clipboard
     translate_text = Assistant.translate_text
-    translate_selection = Assistant.translate_selection
     query_text = Assistant.query_text
     _watch_review = Assistant._watch_review
     _offer_lookups = Assistant._offer_lookups
@@ -234,18 +225,6 @@ class Operations(unittest.TestCase):
         with mock.patch.object(app_module, "TextReviewDialog", side_effect=make):
             getattr(self.app, operation)()
         return made
-
-    def test_translate_selection_reviews_the_highlighted_text(self):
-        with mock.patch.object(app_module.clipboard, "get_selection",
-                               return_value="Hallo Welt"), \
-                mock.patch.object(app_module.clipboard, "get_text",
-                                  side_effect=AssertionError("read the clipboard")):
-            self.assertEqual(self.reviewed("translate_selection"), ["Hallo Welt"])
-
-    def test_with_nothing_highlighted_it_says_so(self):
-        with mock.patch.object(app_module.clipboard, "get_selection", return_value=None):
-            self.assertEqual(self.reviewed("translate_selection"), [])
-        self.assertIn("Nothing is highlighted", self.app.notices[-1])
 
     def test_a_picture_on_the_clipboard_goes_to_the_image_twin(self):
         picture = Image.new("RGB", (8, 8))

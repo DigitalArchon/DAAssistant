@@ -20,7 +20,7 @@ Everything DA Assistant does, and how. For installing it and a first run, see th
 
 ## The operations
 
-Nine operations, and [actions of your own](#your-own-actions), from the tray menu or a
+Eight operations, and [actions of your own](#your-own-actions), from the tray menu or a
 global shortcut you choose (see [Global shortcuts](#global-shortcuts)) - the
 encyclopedia's two only once you turn them on (see [Search Encyclopedia and Ask
 Encyclopedia](#search-encyclopedia-and-ask-encyclopedia)). No shortcut is set until you
@@ -29,7 +29,6 @@ choose one; these are the suggested keys:
 | Action | Suggested key | What it does |
 |---|---|---|
 | Translate clipboard text | `Ctrl+Shift+1` | Translates the clipboard into your target language |
-| Translate selected text | `Ctrl+Shift+0` | Translates the text you have highlighted, without copying it first |
 | Translate image selection | `Ctrl+Shift+2` | Transcribes a screen region, then translates it |
 | Query clipboard text | `Ctrl+Shift+3` | Ask a question about the clipboard |
 | Query image selection | `Ctrl+Shift+4` | Ask a question about a screen region |
@@ -43,9 +42,9 @@ type a question, attach files if you like (see [Attachments](#attachments)), and
 answered by your answering model, privately in Privacy Mode. Its suggested key is
 `Ctrl+Shift+9`.
 
-**Translate selected text** reads what is highlighted - X11's primary selection, what a
-middle click pastes - so a word or a paragraph only has to be selected. On Wayland, where
-a tray app cannot read it without focus, it needs `wl-clipboard`, as the clipboard does.
+To translate text you have highlighted, copy it and use **Translate clipboard text**.
+One of [your own actions](#your-own-actions) can work on the highlighted text without
+the copy.
 A translation's review dialog has **Translate into**, which starts on your language
 (Settings > General) and takes any other for that one request.
 
@@ -1287,8 +1286,8 @@ copied from it an hour ago, say. On Wayland the app reads the clipboard through
 `wl-paste` or Klipper first, and through GTK only while one of its own windows has
 focus; at any other time, with neither, it says it cannot read the clipboard rather
 than hand on what may be old. KDE is covered by Klipper without installing anything;
-elsewhere on Wayland, install `wl-clipboard`. The highlighted text, for Translate
-selected text, is read the same way: GTK on X11, else `wl-paste --primary`, `xclip` or
+elsewhere on Wayland, install `wl-clipboard`. The highlighted text, for your own
+actions that work on it, is read the same way: GTK on X11, else `wl-paste --primary`, `xclip` or
 `xsel`; Klipper does not offer it, so on KDE Wayland that one needs `wl-clipboard` too.
 
 A read takes in at most 8 MB of text, twice what the longest context of any model holds,

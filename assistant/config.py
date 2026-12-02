@@ -199,6 +199,13 @@ DEFAULTS = {
     "key_in_clear": {},
 }
 
+# Actions the app no longer has, by the name config.hotkeys knew them under, and what
+# they were called. A key chosen for one is dropped as the settings are read, and the
+# desktop's own record of its shortcut taken out (hotkeys.HotkeyManager._forget_retired).
+# Translate selected text read the highlighted text without copying it: not reliable
+# from one desktop to another, it saved only a copy (gone in 4.7.1).
+RETIRED_ACTIONS = {"translate_selection": "Translate selected text"}
+
 # Settings kept in the keychain under their own names, and never written to config.json.
 SECRETS = ("api_key", "openrouter_api_key", "custom_api_key", "anthropic_api_key",
            "chutes_api_key", "tinfoil_api_key")
@@ -492,6 +499,10 @@ class Config:
                     provider_key, DEFAULTS[provider_key]) == DEFAULTS[provider_key]):
                 setattr(self, key, DEFAULTS[key])
                 moved = True
+        if isinstance(self.hotkeys, dict) and set(self.hotkeys) & set(RETIRED_ACTIONS):
+            self.hotkeys = {name: key for name, key in self.hotkeys.items()
+                            if name not in RETIRED_ACTIONS}
+            moved = True
         if on_disk and "text_provider" not in on_disk:
             moved = self._name_provider(on_disk.get("api_url")) or moved
         moved = self._adopt_key_origins() or moved

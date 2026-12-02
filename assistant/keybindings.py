@@ -1120,6 +1120,56 @@ def writer(desktop, run=run_host):
     return None
 
 
+# ---- the portal's shortcuts for actions the app no longer has ------------------------
+
+# Where GNOME keeps the shortcuts its GlobalShortcuts portal bound for an app, per app id.
+GNOME_PORTAL_SCHEMA = "org.gnome.settings-daemon.global-shortcuts.application"
+GNOME_PORTAL_PATH = "/org/gnome/settings-daemon/global-shortcuts/{app_id}/"
+
+
+def forget_portal_shortcuts(desktop, names, app_id, run=run_host):
+    """Take the shortcuts named `names` - actions the app no longer has - out of what
+    `desktop` keeps of the app's own portal shortcuts, and nothing else: only `app_id`'s,
+    only those names. Returns the names taken out.
+
+    The desktop keeps a shortcut the portal once bound after the app stops asking for
+    it. KDE keeps it in kglobalaccel under the app's id (kglobalshortcutsrc), its key
+    taken for good, until unregistered there. GNOME keeps it in its own settings, and
+    drops it only when the app binds its shortcuts again without it: one whose only
+    shortcut was such an action binds none, and GNOME's Settings went on listing it."""
+    if desktop == "kde":
+        gone = []
+        for name in names:
+            code, out = run(["gdbus", "call", "--session", "--dest", "org.kde.kglobalaccel",
+                             "--object-path", "/kglobalaccel", "--method",
+                             "org.kde.KGlobalAccel.unregister", app_id, name])
+            if code == 0 and "true" in out:
+                gone.append(name)
+        return gone
+    if desktop != "gnome":
+        return []
+    where = f"{GNOME_PORTAL_SCHEMA}:{GNOME_PORTAL_PATH.format(app_id=app_id)}"
+    code, out = run(["gsettings", "get", where, "shortcuts"])
+    if code != 0:
+        return []                       # no such schema: a GNOME before 48
+    try:
+        held = GLib.Variant.parse(GLib.VariantType.new("a(sa{sv})"), out.strip(), None, None)
+    except GLib.Error:
+        return []
+    kept = [held.get_child_value(i) for i in range(held.n_children())]
+    gone = [entry.get_child_value(0).get_string() for entry in kept
+            if entry.get_child_value(0).get_string() in names]
+    if not gone:
+        return []
+    left = GLib.Variant.new_array(GLib.VariantType.new("(sa{sv})"),
+                                  [entry for entry in kept
+                                   if entry.get_child_value(0).get_string() not in names])
+    code, out = run(["gsettings", "set", where, "shortcuts", left.print_(True)])
+    if code != 0:
+        raise OSError(f"gsettings set {where} shortcuts failed: {out.strip()[:200]}")
+    return gone
+
+
 # ---- what the old script left on KDE -----------------------------------------------
 
 def _kde_tool(name):

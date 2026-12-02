@@ -15,12 +15,11 @@ Chutes, Tinfoil, an Ollama server of your own, or any other OpenAI-compatible ch
 
 ## What it does
 
-Nine operations, from the tray menu or a global shortcut you choose:
+Eight operations, from the tray menu or a global shortcut you choose:
 
 | Action | Suggested key | What it does |
 |---|---|---|
 | Translate clipboard text | `Ctrl+Shift+1` | Translates the clipboard into your language |
-| Translate selected text | `Ctrl+Shift+0` | Translates the text you have highlighted, without copying it |
 | Translate image selection | `Ctrl+Shift+2` | Reads the text in a screen region, then translates it |
 | Query clipboard text | `Ctrl+Shift+3` | Ask a question about the clipboard |
 | Query image selection | `Ctrl+Shift+4` | Ask a question about a screen region |
@@ -110,8 +109,9 @@ Then:
 ./run-assistant             # start it
 ```
 
-On Wayland, install `wl-clipboard` (KDE needs it only for Translate selected text: its
-clipboard is read through Klipper), and on KDE, `spectacle` for selecting screen regions.
+On Wayland, install `wl-clipboard` (KDE needs it only for your own actions on the
+highlighted text: its clipboard is read through Klipper), and on KDE, `spectacle` for
+selecting screen regions.
 For a SOCKS proxy, add PySocks and socksio: `python3-socks python3-socksio`
 (Debian, Ubuntu, Mint), `python3-pysocks python3-socksio` (Fedora), `python-pysocks
 python-socksio` (Arch). Privacy Mode's default models are end-to-end encrypted, which

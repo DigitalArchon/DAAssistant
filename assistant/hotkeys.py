@@ -34,13 +34,13 @@ from . import gtkcompat  # noqa: F401  (pins GI versions)
 from gi.repository import GLib
 
 from . import APP_ID, coredumps, keybindings, shortcuts
+from .config import RETIRED_ACTIONS
 
 # (action, menu label, suggested key). The suggestions are what "Use suggested keys"
 # fills in; none is bound until the user says so.
 ACTIONS = [
     ("ask_anything", "Ask anything", "<Control><Shift>9"),
     ("translate_text", "Translate clipboard text", "<Control><Shift>1"),
-    ("translate_selection", "Translate selected text", "<Control><Shift>0"),
     ("ocr_translate", "Translate image selection", "<Control><Shift>2"),
     ("query_text", "Query clipboard text", "<Control><Shift>3"),
     ("query_image", "Query image selection", "<Control><Shift>4"),
@@ -64,7 +64,7 @@ ENCYCLOPEDIA_ACTIONS = ("search_encyclopedia", "ask_encyclopedia")
 
 # What versions before Settings > Shortcuts bound, which an existing install keeps.
 LEGACY_KEYS = {name: key for name, _, key in ACTIONS
-               if key and name not in ("ask_anything", "translate_selection")}
+               if key and name != "ask_anything"}
 
 LABELS = {name: label for name, label, _ in ACTIONS}
 
@@ -845,6 +845,7 @@ class HotkeyManager:
         self._on_answer = []                # see when_answered
         self._recheck_source = None
         self._rechecks = 0
+        self._retired_asked = False         # see _forget_retired
         # capture(action, accel) -> bool, while Settings > Shortcuts waits for a key:
         # see captured().
         self.capture = None
@@ -890,6 +891,39 @@ class HotkeyManager:
             self._failed(e)
         if self._desktop_job is None:
             self._changed()
+        if not self._retired_asked:
+            # Once the portal has bound what it binds: GNOME rewrites the app's
+            # shortcuts as it does, which a cleaner beside it could undo.
+            self.when_answered(self._forget_retired)
+
+    def _forget_retired(self):
+        """Take out what the desktop still keeps for an action the app no longer has
+        (config.RETIRED_ACTIONS: Translate selected text, until 4.7.0): the portal's
+        shortcut for it, which KDE keeps, key and all, and GNOME keeps while the app
+        binds no other (keybindings.forget_portal_shortcuts). Once a run, on a thread
+        of its own; nothing to wait for. The desktop's own keybindings (the desktop
+        mechanism) need nothing of this: what the app wrote there is rewritten whole."""
+        from . import offloop, session
+        self._retired_asked = True
+        desktop = session.desktop()
+        if desktop not in ("gnome", "kde"):
+            return
+
+        def work():
+            return keybindings.forget_portal_shortcuts(desktop, tuple(RETIRED_ACTIONS),
+                                                       APP_ID, self.run)
+
+        def done(gone):
+            for name in gone:
+                print(f"[hotkeys] took the desktop's shortcut for "
+                      f"{RETIRED_ACTIONS[name]} out: that action is gone")
+
+        def failed(error):
+            print(f"[hotkeys] the desktop's shortcuts for actions that are gone were "
+                  f"left there: {error}")
+
+        offloop.run(work, done, failed, seconds=self.DESKTOP_SECONDS,
+                    name="da-assistant-retired-shortcuts")
 
     def _failed(self, e):
         self.error = str(e) or type(e).__name__

@@ -143,6 +143,37 @@ class WhatIsSent(CatalogueCase):
                                   "temperature": 1}, "private/kimi-k3", "kimi-k3")
         self.assertEqual(kimi["reasoning_effort"], "high")
         self.assertNotIn("temperature", kimi)
+        # Kimi K3.1 Pro is shaped as Kimi K3, as the proxy does from 0.2.29.
+        pro = sealed.shape_body({"messages": [], "reasoning": {"effort": "low"},
+                                 "temperature": 0.9}, "private/kimi-k3-1-pro",
+                                "kimi-k3-1-pro")
+        self.assertEqual(pro["reasoning_effort"], "low")
+        self.assertNotIn("temperature", pro)
+
+    def test_inklings_effort_goes_in_its_template(self):
+        """Inkling 2 Small (proxy 0.2.32, inklingReasoning.js): "none" when no effort is
+        asked, a level its template names as asked, the model's own "high" for any
+        other; nothing at the top level, and no thinking switch beside it. Sent
+        nothing, it would reason at high on every call."""
+        def inkling(reasoning=None, **fields):
+            payload = {"messages": [], **fields}
+            if reasoning is not None:
+                payload["reasoning"] = reasoning
+            body = sealed.shape_body(payload, "private/inkling-2-small",
+                                     "inkling-2-small")
+            self.assertNotIn("reasoning", body)
+            self.assertNotIn("reasoning_effort", body)
+            return body["chat_template_kwargs"]
+
+        self.assertEqual(inkling(), {"reasoning_effort": "none"})
+        self.assertEqual(inkling({}), {"reasoning_effort": "none"})
+        self.assertEqual(inkling({"effort": "none"}), {"reasoning_effort": "none"})
+        self.assertEqual(inkling({"effort": "low"}), {"reasoning_effort": "low"})
+        self.assertEqual(inkling({"effort": "XHigh"}), {"reasoning_effort": "xhigh"})
+        self.assertEqual(inkling({"effort": "max"}), {"reasoning_effort": "max"})
+        self.assertEqual(inkling({"effort": "extreme"}), {"reasoning_effort": "high"})
+        self.assertEqual(inkling({"effort": "low"}, chat_template_kwargs={
+            "thinking": True, "enable_thinking": True}), {"reasoning_effort": "low"})
 
     def test_effort_never_switches_thinking_on_in_the_sealed_body(self):
         deepseek = sealed.shape_body({"messages": [], "reasoning": {"effort": "high"}},

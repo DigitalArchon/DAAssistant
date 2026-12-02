@@ -85,8 +85,13 @@ class OpenConversationsGoPrivate(TempConfig):
         session = session_for(FakeNanoGpt())
         self.assertTrue(window.go_private(session))
         self.assertIs(window.privacy, session)
+        # Still there, unticked and greyed, saying why: hidden, it read as no feature.
         self.assertFalse(window.search_toggle.get_active())
-        self.assertFalse(window.search_toggle.get_visible())
+        self.assertTrue(window.search_toggle.get_visible())
+        self.assertFalse(window.search_toggle.get_sensitive())
+        self.assertIn("Privacy Mode", window.search_toggle.get_tooltip_text())
+        window.search_toggle.set_active(True)       # however it comes to be ticked
+        self.assertFalse(window._search_now())
         self.assertTrue(window.privacy_banner.get_visible())
         self.send(window, "and a follow-up")
         self.assertTrue(self.run_until(lambda: len(client.calls) >= 2

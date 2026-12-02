@@ -38,9 +38,10 @@ choose one; these are the suggested keys:
 | Ask Encyclopedia | `Ctrl+Shift+8` | Answers a question from the encyclopedia, citing it, and flags quotations not found in it word for word |
 
 **Ask anything**, at the top of the tray menu, opens a chat window with nothing captured:
-type a question, attach files if you like (see [Attachments](#attachments)), and it is
-answered by your answering model, privately in Privacy Mode. Its suggested key is
-`Ctrl+Shift+9`.
+type a question, attach files if you like (see [Attachments](#attachments)), tick or untick
+**Search the web** beside the paperclip (it starts on your default, Settings > Web
+search), and it is answered by your answering model, privately in Privacy Mode. Its
+suggested key is `Ctrl+Shift+9`.
 
 To translate text you have highlighted, copy it and use **Translate clipboard text**.
 One of [your own actions](#your-own-actions) can work on the highlighted text without
@@ -176,10 +177,12 @@ selection start with it off regardless of your default, since they work from tex
 already in front of the model; OCR's dialog has no box at all, as its first answer is the
 transcription itself. Where no search can run - **Mode** set to off under **Settings >
 Web search**, or no NanoGPT API key, which the search needs whichever provider answers -
-the box and the magnifier are greyed, and say why. The chat window's header carries a matching magnifier for
-follow-ups, beside the model menu. The send dialog starts from your saved default, and the
-magnifier from the send dialog's choice - so off for a translation or OCR's follow-ups,
-whatever your default - and neither writes back to it.
+both boxes are greyed, and say why. The chat window has its own **Search the web** box
+for follow-ups, beside the paperclip under the message box. The send dialog starts from
+your saved default, and the chat window's box from the send dialog's choice - so off for a
+translation or OCR's follow-ups, whatever your default - and neither writes back to it.
+In a private conversation the chat window's box is unticked and greyed, and says why: a
+search would send your question to the search provider, outside the private model.
 
 **Privacy Mode**, from the tray menu or **Settings > Privacy**, sends everything to two
 models of your choosing that run in an attested trusted execution environment instead:
@@ -616,7 +619,8 @@ Privacy Mode sends privately even if the mode is switched off before you press S
 Privacy only ever tightens. **Switching Privacy Mode on makes the conversations already
 open private from their next message** - the encyclopedia's reader among them, so that a
 citation followed from a private answer is read and asked about privately: each shows the
-banner, its model menu offers the private models, and its web search goes. What it sent
+banner, its model menu offers the private models, and its **Search the web** box is
+unticked and greyed. What it sent
 before went where it went, and those turns carry no badge; an answer already on its way
 comes from where it was asked. A window whose private models cannot be used sends nothing
 until they can, or Privacy Mode is switched off again - it never falls back to the
@@ -775,14 +779,15 @@ Three levels of control, narrowest first:
 
 - **Per request** — the **Search the web** box on the send dialog, next to the character
   count or capture size. This is the one that governs the message you are composing.
-- **Per follow-up** — the magnifier in the chat window header, which applies to follow-up
-  questions in that conversation.
-- **Default** — **Settings > Web search**, which seeds the send dialog; the header's
-  magnifier takes the send dialog's choice.
+- **Per follow-up** — the **Search the web** box beside the paperclip in the chat window,
+  which applies to each message you send from it. In Ask anything, which has no send
+  dialog, it governs the first message too.
+- **Default** — **Settings > Web search**, which seeds the send dialog and Ask anything's
+  box; the chat window's box otherwise takes the send dialog's choice.
 
-The first message is already streaming by the time the chat window appears, so the send
-dialog is what decides whether that message searches; the header toggle picks up from the
-follow-up onwards.
+The first message of an operation is already streaming by the time the chat window
+appears, so the send dialog is what decides whether that message searches; the chat
+window's box picks up from the follow-up onwards.
 
 The app runs the search itself, against `POST /api/web`, and hands the results to the
 model — rather than appending `:online` to the model name and letting the chat endpoint

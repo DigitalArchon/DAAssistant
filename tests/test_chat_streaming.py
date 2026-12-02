@@ -230,6 +230,62 @@ class StreamingDom(unittest.TestCase):
         finally:
             window.destroy()
 
+    def test_search_the_web_is_a_labelled_option_by_the_message_box(self):
+        """Not an unlabelled magnifier in the header, which the user did not find:
+        "Search the web", as the compose dialogs say it, beside the paperclip."""
+        for saved in (True, False):
+            self.config.web_search_enabled = saved
+            window = ChatWindow(StubApp(self.config, StubClient("ok")), "Ask anything", [])
+            try:
+                toggle = window.search_toggle
+                self.assertIsInstance(toggle, Gtk.CheckButton)
+                self.assertEqual(toggle.get_label(), "Search the web")
+                self.assertEqual(toggle.get_active(), saved)    # the saved default
+                self.assertTrue(toggle.get_visible() and toggle.get_sensitive())
+                self.assertTrue(toggle.is_ancestor(window.prompt_box))
+                self.assertFalse(toggle.is_ancestor(window.header))
+                icons = [child.get_child().get_icon_name()[0] for child
+                         in window.header.get_children()
+                         if isinstance(child, Gtk.Bin)
+                         and isinstance(child.get_child(), Gtk.Image)]
+                self.assertNotIn("system-search-symbolic", icons)
+            finally:
+                window.destroy()
+
+    def test_ticking_and_unticking_reach_the_requests(self):
+        self.config.web_search_enabled = False
+        client = StubClient("ok", delay=0.0)
+        window = ChatWindow(StubApp(self.config, client), "Ask anything", [])
+        try:
+            for ticked in (True, False, True):
+                window.search_toggle.set_active(ticked)
+                window.entry.get_buffer().set_text(f"question {len(client.calls)}")
+                window._send()
+                self._run_until(lambda n=len(client.calls): window._cancel is None
+                                and len(client.calls) > n)
+            self.assertEqual([call["web_search"] for call in client.calls],
+                             [True, False, True])
+        finally:
+            window.destroy()
+
+    def test_greyed_with_the_reason_when_no_search_can_run(self):
+        from assistant import websearch
+        self.config.web_search_enabled = True
+        self.config.web_search_mode = "off"
+        client = StubClient("ok", delay=0.0)
+        window = ChatWindow(StubApp(self.config, client), "Ask anything", [])
+        try:
+            toggle = window.search_toggle
+            self.assertTrue(toggle.get_visible())
+            self.assertFalse(toggle.get_sensitive())
+            self.assertEqual(toggle.get_tooltip_text(), websearch.unavailable(self.config))
+            window.entry.get_buffer().set_text("q")
+            window._send()
+            self._run_until(lambda: window._cancel is None and bool(client.calls))
+            self.assertFalse(client.calls[0]["web_search"])
+        finally:
+            window.destroy()
+
     def test_web_search_toggle_is_passed_to_the_client(self):
         client = StubClient("ok", delay=0.0)
         window = self._make_window(client)

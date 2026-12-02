@@ -566,21 +566,20 @@ class ChatWindow(Gtk.Window):
         save.connect("clicked", self._on_save_markdown)
         header.pack_end(save)
 
-        self.search_toggle = Gtk.ToggleButton()
-        self.search_toggle.set_tooltip_text(
-            "Search the web before each reply in this conversation")
-        self.search_toggle.add(Gtk.Image.new_from_icon_name(
-            "system-search-symbolic", Gtk.IconSize.BUTTON))
-        # web_search carries the choice made on the compose dialog for this request;
-        # None means nothing was asked, so fall back to the saved default.
+        # "Search the web", by the message box (_build_input), named as the compose
+        # dialogs name it (dialogs.web_search_toggle): until Dec 2026 it was an
+        # unlabelled magnifier in the header, which did not read as an option, and in a
+        # private conversation it was not there at all. web_search carries the choice
+        # made on the compose dialog for this request; None means nothing was asked, so
+        # it starts on the saved default.
+        self.search_toggle = Gtk.CheckButton.new_with_label("Search the web")
         self.search_toggle.set_active(
             bool(self.config.web_search_enabled) if web_search is None
             else bool(web_search))
-        # Not offered in a private conversation: the query is made from the
-        # conversation, and would leave the enclave for a search provider in the clear.
-        if privacy is None:
-            header.pack_end(self.search_toggle)
-        else:
+        # Off and greyed in a private conversation, and said why: the query is made
+        # from the conversation, and would leave the enclave for a search provider in
+        # the clear. Nothing private is searched either way (_start_stream).
+        if privacy is not None:
             self.search_toggle.set_active(False)
         self._sync_search_toggle()
 
@@ -847,18 +846,30 @@ class ChatWindow(Gtk.Window):
         self._sync_model_display()
         self._sync_search_toggle()
 
+    # Why "Search the web" is greyed in a private conversation.
+    PRIVATE_SEARCH = ("Off in Privacy Mode: a search would send your question to the "
+                      "search provider, outside the private model")
+
     def _sync_search_toggle(self):
-        """The magnifier offered only when a search can run (websearch.unavailable);
-        greyed, with why, when it cannot - left ticked or not as it was, for when it
-        can again."""
+        """'Search the web' can be ticked only when a search can run
+        (websearch.unavailable), and never in a private conversation; greyed otherwise,
+        with why. Unavailable, it is left ticked or not as it was, for when it can again;
+        private, it is unticked."""
+        if getattr(self, "privacy", None) is not None:
+            self.search_toggle.set_active(False)
+            self.search_toggle.set_sensitive(False)
+            self.search_toggle.set_tooltip_text(self.PRIVATE_SEARCH)
+            return
         reason = websearch.unavailable(self.config)
         self.search_toggle.set_sensitive(reason is None)
         self.search_toggle.set_tooltip_text(
             reason or "Search the web before each reply in this conversation")
 
     def _search_now(self):
-        """Whether this request searches: the magnifier, if a search can run."""
+        """Whether this request searches: "Search the web", if a search can run, and
+        never in a private conversation."""
         return (self.search_toggle.get_active()
+                and getattr(self, "privacy", None) is None
                 and websearch.unavailable(self.config) is None)
 
     def _sync_model_display(self):
@@ -902,9 +913,7 @@ class ChatWindow(Gtk.Window):
     def _apply_privacy(self, session):
         self.privacy = session
         session.listener = lambda *event: GLib.idle_add(self._on_privacy_event, *event)
-        self.search_toggle.set_active(False)
-        self.search_toggle.set_no_show_all(True)
-        self.search_toggle.hide()
+        self._sync_search_toggle()          # unticked and greyed, with why
         # Its roles are the session's now; a model picked with Other model... is not
         # one of them, and the answering role takes its place.
         self._chosen = []
@@ -1429,6 +1438,7 @@ class ChatWindow(Gtk.Window):
             "are re-encoded with no metadata before they are sent.")
         attach.connect("clicked", lambda _w: self._choose_attachments())
         row.pack_start(attach, False, False, 0)
+        row.pack_start(self.search_toggle, False, False, 0)
         hint = Gtk.Label(label="Enter to send  ·  Shift+Enter for a new line", xalign=0)
         hint.get_style_context().add_class("toolbar-hint")
         row.pack_start(hint, False, False, 0)

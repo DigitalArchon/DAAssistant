@@ -2664,8 +2664,9 @@ class ChatStaysPrivate(TempConfig):
             self.assertFalse(window._choose("model:anthropic/claude-sonnet-5"),
                              "a private conversation took a non-TEE model")
             self.assertEqual(window.current_model, TEXT)
-            self.assertIsNone(window.search_toggle.get_parent(),
-                              "web search is offered in a private conversation")
+            self.assertFalse(window.search_toggle.get_sensitive(),
+                             "web search is offered in a private conversation")
+            self.assertFalse(window.search_toggle.get_active())
             self.assertIn("Privacy Mode", window.header.get_subtitle())
         finally:
             window.destroy()

@@ -699,7 +699,7 @@ class TheImageCarriesEveryLicence(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         licenses, site = os.path.join(tmp, "licenses"), os.path.join(tmp, "site")
-        for folder in ("pycairo-1.29.2.dist-info", "tinfoil_ehbp-0.4.1.dist-info",
+        for folder in ("pycairo-1.29.2.dist-info", "tinfoil_ehbp-0.7.1.dist-info",
                        "requests-2.34.2.dist-info/licenses"):
             os.makedirs(os.path.join(site, folder))
         open(os.path.join(site, "requests-2.34.2.dist-info/licenses/LICENSE"), "w").close()
@@ -711,7 +711,7 @@ class TheImageCarriesEveryLicence(unittest.TestCase):
 
         refused = run()
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("tinfoil_ehbp-0.4.1.dist-info", refused.stderr)
+        self.assertIn("tinfoil_ehbp-0.7.1.dist-info", refused.stderr)
         self.assertNotIn("pycairo", refused.stderr)
         self.assertNotIn("requests", refused.stderr)
         os.makedirs(os.path.join(licenses, "tinfoil-ehbp"))

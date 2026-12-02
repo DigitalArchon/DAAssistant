@@ -105,9 +105,9 @@ and squashfuse are the runtime's own script's.
 tinfoil-ehbp/  Privacy Mode's EHBP library
 ------------------------------------------
 
-tinfoil-ehbp 0.4.1 (MIT), whose wheel and sdist carry no licence file: LICENSE of
-https://github.com/tinfoilsh/encrypted-http-body-protocol at tag v0.4.1, commit
-6de58891fd9166508047ec3f88e5cc4796d9932b, whose python/ is that package,
+tinfoil-ehbp 0.7.1 (MIT), whose wheel and sdist carry no licence file: LICENSE of
+https://github.com/tinfoilsh/encrypted-http-body-protocol at tag v0.7.1, commit
+7941b1fff838217fc1911a767fe3a9337cd356de, whose python/ is that package,
 sha256 43c24b16fc7478c29d1efb8a5c91ac09c02f5cb97512f94845b2549a7c5a1996
 
 

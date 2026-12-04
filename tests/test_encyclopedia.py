@@ -1641,6 +1641,8 @@ class SearchWindow(EncyclopediaWindowCase):
             self.assertIn("Nothing matches “quuxlnad”: showing “quuxland”",
                           window.status.get_text())
             self.assertEqual(window.search_entry.get_text(), "quuxlnad")
+            self._searched(window, "Migration")         # "1 articles found - the others…"
+            self.assertEqual(window.status.get_text(), "1 article found")
         finally:
             window.destroy()
 

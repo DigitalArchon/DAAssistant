@@ -633,8 +633,10 @@ class LLMClient:
                 # connection or a 503 that is not evidence it was never run, so trying
                 # again can bill the same completion twice - and at the default timeout
                 # three attempts is nine minutes of "Thinking…".
+                timeout = self.config.request_timeout
                 raise LLMError(
-                    f"No response within {self.config.request_timeout} seconds",
+                    f"No response within {timeout} "
+                    f"{'second' if timeout == 1 else 'seconds'}",
                     model=payload.get("model"))
             except requests.exceptions.RequestException as e:
                 if _may_have_run(e):
@@ -773,7 +775,8 @@ class LLMClient:
             return text
         if not stripped:
             raise LLMError(
-                f"{model} spent its whole allowance of {limit} tokens thinking and never "
+                f"{model} spent its whole allowance of {limit} "
+                f"{'token' if limit == 1 else 'tokens'} thinking and never "
                 f"began its answer. Lower Reasoning effort, or raise Max response tokens, "
                 f"in Settings > Advanced.", model=model)
         return text + CUT_OFF_NOTE

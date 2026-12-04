@@ -181,7 +181,15 @@ class TimeoutsAndRetries(TempDir):
         with self.assertRaises(LLMError) as raised:
             client.complete("m", [{"role": "user", "content": "hi"}])
         self.assertEqual(len(client.session.posts), 1)
-        self.assertIn("180", str(raised.exception))
+        self.assertIn("No response within 180 seconds", str(raised.exception))
+
+    def test_a_timeout_of_one_second_is_one_second(self):
+        client = self._client(requests.exceptions.ReadTimeout("read timed out"))
+        client.config.request_timeout = 1
+        with self.assertRaises(LLMError) as raised:
+            client.complete("m", [{"role": "user", "content": "hi"}])
+        self.assertIn("No response within 1 second", str(raised.exception))
+        self.assertNotIn("1 seconds", str(raised.exception))
 
     def test_one_that_never_arrived_still_is(self):
         client = self._client(requests.exceptions.ConnectTimeout("no route"))

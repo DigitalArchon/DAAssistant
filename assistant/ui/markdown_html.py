@@ -560,6 +560,9 @@ def lookup_html(lookup, hidden=0):
                           for w in words)
         parts.append(f'<p class="suggestions">{label}: {anchors}</p>')
 
+    total = lookup.get("dictionaries", 0)
+    # One dictionary is one: "in 1 dictionaries", "1 of 1 dictionaries" they said.
+    dictionaries = "dictionary" if total == 1 else "dictionaries"
     parts = []
     if not results and hidden:
         parts.append(f'<p class="lookup-note">Entries for “{escape(word)}” from {hidden} '
@@ -567,7 +570,7 @@ def lookup_html(lookup, hidden=0):
                      f"conversation. Switch them back on in the bar above.</p>")
     elif not results:
         parts.append(f'<p class="lookup-note">No entry for “{escape(word)}” in '
-                     f'{lookup.get("dictionaries", 0)} dictionaries.</p>')
+                     f'{total} {dictionaries}.</p>')
         # Spelt nearly as it is, or said so; then beginning as it does.
         links("Did you mean", lookup.get("spellings"))
         links("Nearby", lookup.get("suggestions"))
@@ -590,8 +593,8 @@ def lookup_html(lookup, hidden=0):
                 f'brings it back.">✕</a>' if result.get("path") else "")
         parts.append(f'<details class="dict" open><summary>{name}{hide}</summary>'
                      f'{entries}</details>')
-    count = (f'<span class="badge">{len(results)} of {lookup.get("dictionaries", 0)} '
-             f'dictionaries{f" · {hidden} hidden" if hidden else ""}</span>'
+    count = (f'<span class="badge">{len(results)} of {total} '
+             f'{dictionaries}{f" · {hidden} hidden" if hidden else ""}</span>'
              if results or hidden else "")
     return (f'<div class="turn lookup"><div class="role">Look up · {escape(word)}'
             f'{count}</div><div class="bubble">{"".join(parts)}</div></div>')

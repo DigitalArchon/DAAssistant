@@ -1185,7 +1185,8 @@ class Encyclopedia:
             text = "not imported"
         else:
             articles = sum(int(status.get(k, 0)) for k, _name in LIBRARIES)
-            text = f"{articles:,} articles, imported {status.get('imported', '?')}"
+            text = (f"{articles:,} {'article' if articles == 1 else 'articles'}, imported "
+                    f"{status.get('imported', '?')}")
         flash = ruffle.version()
         return text + (f"; Ruffle {flash}" if flash else "; Ruffle not installed")
 

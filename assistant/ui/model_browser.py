@@ -226,7 +226,8 @@ class ModelBrowser(Gtk.Dialog):
         self._refilter()
         age = "cached" if cached else "fetched"
         self.status.set_text(
-            f"{len(models)} models ({age}). Double-click a row to choose it."
+            f"{len(models)} {'model' if len(models) == 1 else 'models'} ({age}). "
+            f"Double-click a row to choose it."
             + (f" {providers.KINDS[self.provider].name} does not say which of its "
                f"models accept images, so all are listed." if unsaid else ""))
         self._select_current()
@@ -292,7 +293,9 @@ class ModelBrowser(Gtk.Dialog):
         self.filtered.refilter()
         if self.models:
             shown = len(self.filtered)
-            self.status.set_text(f"{shown} of {len(self.models)} models shown")
+            total = len(self.models)
+            self.status.set_text(f"{shown} of {total} {'model' if total == 1 else 'models'} "
+                                 f"shown")
         self._on_selection_changed(self.tree.get_selection())
 
     # ---- selection --------------------------------------------------------

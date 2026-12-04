@@ -334,6 +334,8 @@ class SearchEncyclopediaWindow(ChatWindow):
                 f"Nothing matches “{query}”: showing “{found['query']}” - "
                 f"{len(results)} {'article' if len(results) == 1 else 'articles'} found"
                 + (", other spellings under Results" if spellings else ""))
+        elif len(results) == 1:
+            self.status.set_text("1 article found")
         else:
             self.status.set_text(f"{len(results)} articles found - the others are under "
                                  f"Results")

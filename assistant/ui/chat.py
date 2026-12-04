@@ -2557,8 +2557,9 @@ class ChatWindow(Gtk.Window):
             self._render(new_page=True)
         self._sync_pages()
         if found["results"]:
-            self.status.set_text(f"Found in {len(found['results'])} of "
-                                 f"{found['dictionaries']} dictionaries")
+            total = found["dictionaries"]
+            self.status.set_text(f"Found in {len(found['results'])} of {total} "
+                                 f"{'dictionary' if total == 1 else 'dictionaries'}")
             self.entry.grab_focus()
         elif found["dictionaries"]:
             self.status.set_text("No entry")

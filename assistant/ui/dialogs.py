@@ -317,6 +317,11 @@ def held_back_words(config, key):
             f"{host}, enter it in its API key field, or ask again.")
 
 
+def characters(count):
+    """A text's length, as the compose dialogs show it: "1 character", "12 characters"."""
+    return f"{count} {'character' if count == 1 else 'characters'}"
+
+
 def refused_note(reason):
     """The compose dialogs' statement that nothing will be sent, and why."""
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -589,7 +594,7 @@ class TextReviewDialog(ReviewRoute, Gtk.Window):
         box.pack_start(scrolled, True, True, 0)
 
         meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        counter = Gtk.Label(label=f"{len(text or '')} characters", xalign=0)
+        counter = Gtk.Label(label=characters(len(text or "")), xalign=0)
         counter.get_style_context().add_class("capture-meta")
         meta_row.pack_start(counter, False, False, 0)
         meta_row.pack_start(Gtk.Box(), True, True, 0)
@@ -599,8 +604,7 @@ class TextReviewDialog(ReviewRoute, Gtk.Window):
         box.pack_start(meta_row, False, False, 0)
         box.pack_start(self.plan, False, False, 0)
         self.textview.get_buffer().connect(
-            "changed", lambda b: counter.set_text(
-                f"{b.get_char_count()} characters"))
+            "changed", lambda b: counter.set_text(characters(b.get_char_count())))
 
         self.prompt_view = None
         if ask_prompt:
@@ -1905,7 +1909,8 @@ class SettingsDialog(Gtk.Dialog):
                               "normal")
             else:
                 total = sum(int(meta[k]) for k in ("EB", "EBI", "EBK"))
-                GLib.idle_add(notify, f"Encyclopedia imported: {total:,} articles")
+                GLib.idle_add(notify, f"Encyclopedia imported: {total:,} "
+                                      f"{'article' if total == 1 else 'articles'}")
 
         # Set before the thread starts, so the watcher below sees it running.
         encyclopedia.importing = (0.0, "Starting…")

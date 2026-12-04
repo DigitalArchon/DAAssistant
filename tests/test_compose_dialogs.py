@@ -14,10 +14,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402,F401  (the suite's own cache, before the app is imported)
 
 from assistant import gtkcompat  # noqa: F401
+from gi.repository import Gtk
 from PIL import Image
 
 from assistant.config import Config
-from assistant.ui.dialogs import CaptureReviewDialog, TextReviewDialog
+from assistant.ui.dialogs import CaptureReviewDialog, TextReviewDialog, characters
 
 
 class TextDialogWebSearch(unittest.TestCase):
@@ -81,6 +82,38 @@ class TextDialogWebSearch(unittest.TestCase):
         dialog.search_check.set_active(True)
         dialog._confirm()
         self.assertTrue(self.result["web_search"])
+
+
+class TextDialogCountsCharacters(unittest.TestCase):
+    """The count under the text: "1 characters" it said, for a text of one."""
+
+    def test_one_character_is_one(self):
+        self.assertEqual(characters(1), "1 character")
+        self.assertEqual(characters(0), "0 characters")
+        self.assertEqual(characters(12), "12 characters")
+
+    def test_the_dialog_counts_as_the_text_changes(self):
+        import shutil
+        import tempfile
+        folder = tempfile.mkdtemp()
+        config = Config(os.path.join(folder, "c.json"))
+        config.api_key = "k"
+        dialog = TextReviewDialog("x", "Query text", lambda *a: None, config=config)
+
+        def counts(widget):
+            if isinstance(widget, Gtk.Label) and "character" in (widget.get_text() or ""):
+                return [widget.get_text()]
+            if isinstance(widget, Gtk.Container):
+                return [t for child in widget.get_children() for t in counts(child)]
+            return []
+
+        try:
+            self.assertEqual(counts(dialog), ["1 character"])
+            dialog.textview.get_buffer().set_text("xy")
+            self.assertEqual(counts(dialog), ["2 characters"])
+        finally:
+            dialog.destroy()
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class CaptureDialogWebSearch(unittest.TestCase):

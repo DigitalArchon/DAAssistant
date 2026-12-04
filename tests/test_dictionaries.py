@@ -2158,6 +2158,15 @@ class LookupHtml(unittest.TestCase):
         self.assertIn(f'href="{markup.attr(markup.lookup_href(word))}"', html)
         self.assertIn("No entry for", html)
 
+    def test_one_dictionary_is_one_dictionary(self):
+        # "No entry for “gaurd” in 1 dictionaries", and a badge of "1 of 1 dictionaries".
+        none = markdown_html.lookup_html(self._lookup(results=[], dictionaries=1))
+        self.assertIn("No entry for “w&lt;x&gt;” in 1 dictionary.", none)
+        self.assertIn("1 of 1 dictionary<", markdown_html.lookup_html(
+            self._lookup(dictionaries=1)))
+        self.assertIn("in 3 dictionaries.", markdown_html.lookup_html(
+            self._lookup(results=[])))
+
     def test_spellings_are_offered_as_lookup_links(self):
         lookup = self._lookup(results=[], spellings=["weird", "wired"],
                               suggestions=["wierdo"])
@@ -2520,6 +2529,7 @@ class DictionaryWindow(unittest.TestCase):
             turn = window.conversation[0]
             self.assertIn("No entry for “glorpp”; showing “glorp”.", turn["html"])
             self.assertIn("imaginary", turn["context"])
+            self.assertEqual(window.status.get_text(), "Found in 1 of 1 dictionary")
             self.assertEqual(window.lookup_entry.get_text(), "glorpp")
         finally:
             window.destroy()

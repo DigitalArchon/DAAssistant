@@ -7,6 +7,7 @@ repository - the feature reads the user's own files where they are.
 import gzip
 import os
 import shutil
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -1378,6 +1379,98 @@ def settle(*folders):
         os.utime(folder, (then, then))
 
 
+class Spellings(unittest.TestCase):
+    """A word no dictionary has, looked for as it may have been meant: the spelling
+    clearly meant shown, as a stem is, and the others near it offered."""
+
+    WORDS = ("receive", "relieve", "deceive", "phonetic", "fanatic", "guard", "gourd",
+             "the", "nation", "Nashua", "accommodate", "study")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.folder = os.path.join(self.dir, "dicts")
+        os.makedirs(self.folder)
+        write_dsl(os.path.join(self.folder, "words.dsl"),
+                  '#NAME "Spelt Right"\n\n' + "".join(f"{word}\n\t[m1]all about {word}\n\n"
+                                                    for word in self.WORDS))
+        self.config = types.SimpleNamespace(dictionaries_dir=self.folder,
+                                            dictionaries_disabled=[])
+        self.library = Library(self.config, cache_dir=os.path.join(self.dir, "cache"))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def headwords(self, found):
+        return [e["headword"] for r in found["results"] for e in r["entries"]]
+
+    def test_a_misspelling_clearly_meant_shows_the_word_meant_and_offers_others(self):
+        found = self.library.look_up("recieve")
+        self.assertEqual(found["found"], "receive")
+        self.assertEqual(self.headwords(found), ["receive"])
+        # "deceive" too is near, but more than a slip farther than "receive".
+        self.assertEqual(found["spellings"], ["relieve"])
+        self.assertEqual(found["suggestions"], [])
+        self.assertIn('(found under "receive")', dictionaries.as_context(found, 1000))
+
+    def test_a_misspelt_inflection_is_put_right_by_its_stem(self):
+        found = self.library.look_up("recieved")
+        self.assertEqual(found["found"], "receive")
+
+    def test_a_word_spelt_as_it_sounds_is_found(self):
+        # Three slips from "phonetic", one from "fanatic": said, it is the first.
+        found = self.library.look_up("fonetik")
+        self.assertEqual(found["found"], "phonetic")
+        self.assertEqual(found["spellings"], ["fanatic"])
+
+    def test_a_word_is_nearer_than_a_name_to_one_typed_without_a_capital(self):
+        found = self.library.look_up("nashun")
+        self.assertEqual(found["found"], "nation")
+        self.assertEqual(found["spellings"], ["Nashua"])
+
+    def test_with_none_clearly_meant_nothing_is_shown_and_each_offered(self):
+        found = self.library.look_up("gaurd")
+        self.assertEqual(found["results"], [])
+        self.assertEqual(found["found"], "gaurd")
+        self.assertCountEqual(found["spellings"], ["guard", "gourd"])
+
+    def test_a_short_word_is_never_taken_as_meant(self):
+        # Too many words are a slip from one of three or four letters.
+        found = self.library.look_up("teh")
+        self.assertEqual(found["results"], [])
+        self.assertEqual(found["spellings"], ["the"])
+
+    def test_a_spelling_offered_is_not_offered_again_as_nearby(self):
+        found = self.library.look_up("gour")
+        self.assertEqual(found["spellings"], ["gourd"])
+        self.assertEqual(found["suggestions"], [])
+
+    def test_nothing_near_offers_nothing(self):
+        found = self.library.look_up("xqzvw")
+        self.assertEqual((found["results"], found["spellings"]), ([], []))
+
+    def test_a_word_found_as_it_is_is_not_respelt(self):
+        found = self.library.look_up("Guard")
+        self.assertEqual((found["found"], found["spellings"]), ("Guard", []))
+        self.assertEqual(self.headwords(found), ["guard"])
+
+    def test_only_the_dictionaries_switched_on_are_looked_in(self):
+        self.config.dictionaries_disabled = [os.path.join(self.folder, "words.dsl")]
+        found = self.library.look_up("recieve")
+        self.assertEqual((found["results"], found["spellings"]), ([], []))
+
+    def test_a_stopped_lookup_offers_nothing(self):
+        cancel = threading.Event()
+        statuses = []
+
+        def status(message):
+            statuses.append(message)
+            if message.startswith("Looking up"):
+                cancel.set()
+
+        with self.assertRaises(dictionaries.Stopped):
+            self.library.look_up("recieve", status, cancel=cancel)
+
+
 class Walks(unittest.TestCase):
     """What the dictionaries folder holds is looked for once, and again only once it
     changes. Every lookup looked through it twice, once on the main loop - its folders
@@ -1686,6 +1779,39 @@ class TheIndexItself(unittest.TestCase):
             if library._db is not None:
                 library._db.close()     # all of it in the file, none in a -wal
         return found, [s for s in statuses if s.startswith("Indexing")]
+
+    def test_one_made_before_sounds_were_kept_is_made_again_with_them(self):
+        # Version 4.7's index: headwords without their sounds, filed under schema 4.
+        os.makedirs(self.cache)
+        path = os.path.join(self.folder, "made-up.dsl")
+        signature = dictionaries.signature(dsl.DSL(path))
+        self.assertTrue(signature.startswith(f"{dictionaries.SCHEMA}|"))
+        db = sqlite3.connect(self.index)
+        db.executescript("""
+            CREATE TABLE dictionaries (
+                id INTEGER PRIMARY KEY, path TEXT UNIQUE, signature TEXT,
+                name TEXT, headwords INTEGER, problem TEXT);
+            CREATE TABLE headwords (
+                dictionary INTEGER, key TEXT, headword TEXT, offset INTEGER, size INTEGER);
+            CREATE INDEX headwords_key ON headwords (key, dictionary);
+        """)
+        db.execute("INSERT INTO dictionaries VALUES (1, ?, ?, 'Invented Dictionary', 1, "
+                   "NULL)", (path, "4|" + signature.split("|", 1)[1]))
+        db.execute("INSERT INTO headwords VALUES (1, 'glorp', 'glorp', 0, 10)")
+        db.commit()
+        db.close()
+        found, indexing = self.look_up("glorpp")
+        self.assertEqual(len(indexing), 1)
+        self.assertEqual(found["found"], "glorp")
+        db = sqlite3.connect(self.index)
+        try:
+            self.assertIn("sound", [c[1] for c in db.execute(
+                "PRAGMA table_info(headwords)")])
+            self.assertEqual(db.execute("SELECT count(*) FROM headwords WHERE sound IS "
+                                        "NULL").fetchone()[0], 0)
+        finally:
+            db.close()
+        self.assertEqual(self.look_up("glorpp")[1], [])
 
     def test_one_that_is_no_database_is_set_aside_and_made_again(self):
         # Every lookup said "No dictionaries found - see Settings > Reference".
@@ -2032,6 +2158,25 @@ class LookupHtml(unittest.TestCase):
         self.assertIn(f'href="{markup.attr(markup.lookup_href(word))}"', html)
         self.assertIn("No entry for", html)
 
+    def test_spellings_are_offered_as_lookup_links(self):
+        lookup = self._lookup(results=[], spellings=["weird", "wired"],
+                              suggestions=["wierdo"])
+        html = markdown_html.lookup_html(lookup)
+        self.assertIn(f'Did you mean: <a href="{markup.attr(markup.lookup_href("weird"))}">'
+                      f'weird</a>', html)
+        self.assertIn("Nearby: ", html)
+        self.assertLess(html.index("Did you mean"), html.index("Nearby"))
+        self.assertIn("Did you mean: weird, wired", dictionaries.as_markdown(lookup))
+
+    def test_the_spelling_shown_says_so_and_offers_the_others(self):
+        lookup = self._lookup(word="recieve", found="receive", spellings=["re<lieve"])
+        html = markdown_html.lookup_html(lookup)
+        self.assertIn("No entry for “recieve”; showing “receive”.", html)
+        self.assertIn("Or did you mean: <a ", html)
+        self.assertIn("re&lt;lieve", html)
+        self.assertIn(r"Or did you mean: re\<lieve", dictionaries.as_markdown(lookup))
+        self.assertNotIn("did you mean", markdown_html.lookup_html(self._lookup()))
+
     def test_sanitise_allows_extra_link_schemes_only_when_asked(self):
         raw = '<a href="lookup:x">x</a>'
         self.assertNotIn("href", markdown_html.sanitise(raw))
@@ -2365,6 +2510,17 @@ class DictionaryWindow(unittest.TestCase):
             self.assertIn("a small imaginary creature", call["system"])
             self.assertFalse(call["web_search"])
             self.assertIn("## Look up: glorp", window._markdown())
+        finally:
+            window.destroy()
+
+    def test_a_misspelling_shows_the_word_meant_and_says_so(self):
+        window = self._window("glorpp")
+        try:
+            self.assertTrue(self._run_until(lambda: window.conversation), "no lookup")
+            turn = window.conversation[0]
+            self.assertIn("No entry for “glorpp”; showing “glorp”.", turn["html"])
+            self.assertIn("imaginary", turn["context"])
+            self.assertEqual(window.lookup_entry.get_text(), "glorpp")
         finally:
             window.destroy()
 

@@ -552,6 +552,14 @@ def lookup_html(lookup, hidden=0):
     """
     from ..reference.markup import attr, escape, hide_href, lookup_href
     word, results = lookup["word"], lookup["results"]
+
+    def links(label, words):
+        if not words:
+            return
+        anchors = "".join(f'<a href="{attr(lookup_href(w))}">{escape(w)}</a>'
+                          for w in words)
+        parts.append(f'<p class="suggestions">{label}: {anchors}</p>')
+
     parts = []
     if not results and hidden:
         parts.append(f'<p class="lookup-note">Entries for “{escape(word)}” from {hidden} '
@@ -560,13 +568,13 @@ def lookup_html(lookup, hidden=0):
     elif not results:
         parts.append(f'<p class="lookup-note">No entry for “{escape(word)}” in '
                      f'{lookup.get("dictionaries", 0)} dictionaries.</p>')
-        if lookup.get("suggestions"):
-            links = "".join(f'<a href="{attr(lookup_href(s))}">{escape(s)}</a>'
-                            for s in lookup["suggestions"])
-            parts.append(f'<p class="suggestions">Nearby: {links}</p>')
+        # Spelt nearly as it is, or said so; then beginning as it does.
+        links("Did you mean", lookup.get("spellings"))
+        links("Nearby", lookup.get("suggestions"))
     elif lookup["found"] != word:
         parts.append(f'<p class="lookup-note">No entry for “{escape(word)}”; showing '
                      f'“{escape(lookup["found"])}”.</p>')
+        links("Or did you mean", lookup.get("spellings"))
     for result in results:
         # Each link of the dictionary's that is not secure marked as one, as an
         # answer's are (linkwarning).

@@ -273,9 +273,12 @@ class SearchEncyclopediaWindow(ChatWindow):
         self._searching = query
         self.status.set_text(f"Searching the encyclopedia for “{query}”…")
 
+        def said(message):
+            GLib.idle_add(self._said_while_searching, query, message)
+
         def worker():
             try:
-                found = self._encyclopedia.search(query, limit=25)
+                found = self._encyclopedia.find(query, limit=25, status=said)
             except Exception as e:
                 GLib.idle_add(self._on_searched, query, None, f"{e}")
             else:
@@ -283,7 +286,16 @@ class SearchEncyclopediaWindow(ChatWindow):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_searched(self, query, results, failure):
+    def _said_while_searching(self, query, message):
+        """What the search for `query` is doing, while it is still the one under way."""
+        if not self._destroyed and self._looking and self._searching == query:
+            self.status.set_text(message)
+        return False
+
+    def _on_searched(self, query, found, failure):
+        """`found`, as Encyclopedia.find gives it: the articles found for `query` - or
+        for `query` put right, its spelling - and the other spellings it may have been
+        meant as, which head the Results list, each a search of its own."""
         if self._destroyed:
             return False
         self._looking = False
@@ -294,24 +306,52 @@ class SearchEncyclopediaWindow(ChatWindow):
         if failure:
             self.status.set_text(f"Search failed: {failure}")
             return False
+        results, spellings = found["results"], found["spellings"]
         for row in self.results.get_children():
             row.destroy()
         self._result_rows = []
+        for spelt in spellings:
+            self.results.add(self._spelling_row(spelt))
         for result in results:
             self.results.add(self._result_row(result))
         self.results.show_all()
         self.results_button.set_label(f"Results ({len(results)})" if results
                                       else "Results")
-        self.results_button.set_sensitive(bool(results))
+        self.results_button.set_sensitive(bool(results or spellings))
         if not results:
-            self.status.set_text(f"Nothing in the encyclopedia matches “{query}”")
+            if spellings:
+                self.status.set_text(f"Nothing in the encyclopedia matches “{query}” - "
+                                     f"did you mean one of the spellings under Results?")
+                self.results_button.get_popover().popup()
+            else:
+                self.status.set_text(f"Nothing in the encyclopedia matches “{query}”")
             return False
         # Best first: an article titled exactly what was searched for, the longest of
         # several - Rome, Italy rather than Rome, Georgia - or else the best match.
         self.open(("article", results[0]["id"]))
-        self.status.set_text(f"{len(results)} articles found - the others are under "
-                             f"Results")
+        if found["query"] != query:
+            self.status.set_text(
+                f"Nothing matches “{query}”: showing “{found['query']}” - "
+                f"{len(results)} {'article' if len(results) == 1 else 'articles'} found"
+                + (", other spellings under Results" if spellings else ""))
+        else:
+            self.status.set_text(f"{len(results)} articles found - the others are under "
+                                 f"Results")
         return False
+
+    def _spelling_row(self, spelt):
+        """A row of Results that searches for `spelt`, another spelling of what was
+        searched for."""
+        label = Gtk.Label(xalign=0)
+        label.set_markup(f"Did you mean <b>{GLib.markup_escape_text(spelt)}</b>?")
+        for margin in ("start", "end"):
+            getattr(label, f"set_margin_{margin}")(10)
+        label.set_margin_top(6)
+        label.set_margin_bottom(6)
+        row = Gtk.ListBoxRow()
+        row.add(label)
+        row.spelling = spelt
+        return row
 
     def _result_row(self, result):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -336,7 +376,12 @@ class SearchEncyclopediaWindow(ChatWindow):
 
     def _on_result(self, _listbox, row):
         self.results_button.get_popover().popdown()
-        self.open(("article", row.article_id))
+        spelt = getattr(row, "spelling", None)
+        if spelt is not None:
+            self.search_entry.set_text(spelt)
+            self._search(spelt)
+        else:
+            self.open(("article", row.article_id))
 
     # ---- tagging ------------------------------------------------------------
 

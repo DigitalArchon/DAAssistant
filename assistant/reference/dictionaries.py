@@ -11,6 +11,11 @@ neither do punctuation and spacing, so "Cafe" finds "café", "email" finds "e-ma
 "don’t", copied from a web page with its typographic apostrophe, finds "don't". The
 marks that make another letter of the one they are on do matter: ガラス is not カラス,
 nor мой мои.
+
+A word no dictionary has is looked for as it may have been meant: an inflection by its
+stem ("studies", study), and a misspelling by the headwords spelt or said nearly as it
+is ("recieve", receive) - see spelling.py. Each headword is filed with its sound for
+that.
 """
 
 import os
@@ -24,7 +29,7 @@ import zlib
 from contextlib import contextmanager
 
 from .. import disk, errors, paths
-from . import markup
+from . import markup, spelling
 from .dictzip import DictzipError
 from .dsl import DSL, inside, spellings
 from .files import is_file
@@ -40,15 +45,27 @@ THE_FILES_FAULT = (ValueError, LookupError, EOFError, OverflowError, struct.erro
                    zlib.error, DictzipError)
 # Part of every dictionary's signature, so raised whenever the index is made
 # differently - 3: keys without punctuation or spacing (fold); 4: with the marks that
-# make another letter - and each dictionary is then indexed again, once, at its next
-# lookup. Raised too when a reader learns to read what it could not, so that the
-# dictionaries filed as failed are tried again.
-SCHEMA = 4
+# make another letter; 5: each headword with its sound (spelling.sound) - and each
+# dictionary is then indexed again, once, at its next lookup. Raised too when a reader
+# learns to read what it could not, so that the dictionaries filed as failed are tried
+# again.
+SCHEMA = 5
 
 # Entries shown per dictionary for one word. A homograph-rich word ("set", "run") has a
 # dozen in some dictionaries; past this many they are rarely the one wanted.
 MAX_ENTRIES = 12
 MAX_SUGGESTIONS = 24
+# Spellings offered for a word no dictionary has: the nearest, best first.
+MAX_SPELLINGS = 8
+# The stems of a misspelt inflection looked for too ("recieved", by "recieve"), and how
+# much farther what they find is than what the word itself finds.
+SPELLING_STEMS = 3
+STEM_PENALTY = 0.25
+# The most host parameters one query is given: a word's variants are hundreds.
+VARIANTS_PER_QUERY = 500
+# The most keys one sound lookup brings back. Its sounds are those near the word's own,
+# and a short one - one or two consonants - is the sound of thousands of keys.
+SOUND_ROWS = 5000
 # The most rows one key is read from in one dictionary, to choose those entries from: a
 # real one files a few dozen under a key at most, a made one a million, each looked up.
 MAX_ROWS = 100 * MAX_ENTRIES
@@ -324,6 +341,16 @@ def _signature(files):
     return f"{SCHEMA}|" + "|".join(parts)
 
 
+def _insert(db, batch):
+    """File `batch` - (dictionary, key, headword, offset, size) rows - in the index,
+    each with the sound of its key: made for the whole batch at once (spelling.sounds),
+    as the dictionary is indexed."""
+    codes = spelling.sounds([row[1] for row in batch])
+    db.executemany("INSERT INTO headwords (dictionary, key, headword, offset, size, "
+                   "sound) VALUES (?, ?, ?, ?, ?, ?)",
+                   [(*row, code) for row, code in zip(batch, codes)])
+
+
 class Library:
     """Lookups across every enabled dictionary in a folder.
 
@@ -376,14 +403,21 @@ class Library:
                         name TEXT, headwords INTEGER, problem TEXT);
                     CREATE TABLE IF NOT EXISTS headwords (
                         dictionary INTEGER, key TEXT, headword TEXT,
-                        offset INTEGER, size INTEGER);
+                        offset INTEGER, size INTEGER, sound TEXT);
                     CREATE INDEX IF NOT EXISTS headwords_key
                         ON headwords (key, dictionary);
                 """)
-                # An index made before problems were kept has no column for them.
+                # An index made before problems were kept has no column for them, and
+                # one made before sounds were, none for those: its dictionaries are
+                # indexed again (SCHEMA), each at its next lookup.
                 if "problem" not in {column[1] for column in
                                      db.execute("PRAGMA table_info(dictionaries)")}:
                     db.execute("ALTER TABLE dictionaries ADD COLUMN problem TEXT")
+                if "sound" not in {column[1] for column in
+                                   db.execute("PRAGMA table_info(headwords)")}:
+                    db.execute("ALTER TABLE headwords ADD COLUMN sound TEXT")
+                db.execute("CREATE INDEX IF NOT EXISTS headwords_sound "
+                           "ON headwords (sound)")
             except sqlite3.Error:
                 db.close()
                 raise
@@ -604,11 +638,10 @@ class Library:
                     if len(batch) >= 20000:
                         if cancel is not None and cancel.is_set():
                             raise Stopped()     # the index as it was: rolled back
-                        db.executemany("INSERT INTO headwords VALUES (?, ?, ?, ?, ?)",
-                                       batch)
+                        _insert(db, batch)
                         count += len(batch)
                         batch = []
-                db.executemany("INSERT INTO headwords VALUES (?, ?, ?, ?, ?)", batch)
+                _insert(db, batch)
                 count += len(batch)
                 problem = "; ".join(getattr(dictionary, "problems", None) or ()) or None
                 # Written last: an index cut short by a crash has no signature, and is
@@ -747,12 +780,60 @@ class Library:
                 break
         return out
 
+    def spellings(self, ready, word, limit=MAX_SPELLINGS):
+        """[spelling.Suggestion] of the headwords `word` may be a misspelling of,
+        nearest first, as many as are offered (spelling.offered): of the word itself,
+        and of its stems - "recieved" finds "receive" whether or not a dictionary has
+        "received"."""
+        key = fold(word)
+        if not ready or not spelling.most(key):
+            return []
+        ids = [ident for _d, ident in ready]
+        # A word in every dictionary is as common as a word can be, here.
+        lists = [spelling.ranked(key, self._near(ids, key), word, commonest=len(ids))]
+        for stem in stems(word)[:SPELLING_STEMS]:
+            stem_key = fold(stem)
+            if spelling.most(stem_key):
+                lists.append(spelling.ranked(stem_key, self._near(ids, stem_key), stem,
+                                             penalty=STEM_PENALTY, commonest=len(ids)))
+        return spelling.offered(spelling.merged(*lists))[:limit]
+
+    def _near(self, ids, key):
+        """{key: (headword, how many of the dictionaries `ids` have it)} of the keys
+        near the folded `key`: one slip from it (spelling.variants), or sounding nearly
+        as it does (spelling.sound_variants) - each looked up by its index."""
+        db = self._connection()
+        marks = ",".join("?" * len(ids))
+        found = {}
+        near = sorted(spelling.variants(key))
+        for start in range(0, len(near), VARIANTS_PER_QUERY):
+            chunk = near[start:start + VARIANTS_PER_QUERY]
+            found.update((k, (headword, count)) for k, headword, count in db.execute(
+                f"SELECT key, MAX(headword), COUNT(DISTINCT dictionary) FROM headwords "
+                f"WHERE key IN ({','.join('?' * len(chunk))}) "
+                f"AND dictionary IN ({marks}) GROUP BY key", (*chunk, *ids)))
+        codes = sorted(spelling.sound_variants(spelling.sound(key)))
+        shortest, longest = spelling.lengths(key)
+        for start in range(0, len(codes), VARIANTS_PER_QUERY):
+            chunk = codes[start:start + VARIANTS_PER_QUERY]
+            for k, headword, count in db.execute(
+                    f"SELECT key, MAX(headword), COUNT(DISTINCT dictionary) "
+                    f"FROM headwords WHERE sound IN ({','.join('?' * len(chunk))}) "
+                    f"AND dictionary IN ({marks}) AND length(key) BETWEEN ? AND ? "
+                    f"GROUP BY key LIMIT ?",
+                    (*chunk, *ids, shortest, longest, SOUND_ROWS)):
+                found.setdefault(k, (headword, count))
+        return found
+
     def look_up(self, word, status=None, cancel=None):
         """Everything the enabled dictionaries say about `word`.
 
-        {"word", "found": the form that matched (the word itself, or a stem of it),
+        {"word", "found": the form that matched (the word itself, a stem of it, or the
+         spelling it was clearly meant to be),
          "results": [{"dictionary", "entries": [{"headword", "html", "text"}]}],
-         "suggestions": [headword...] when nothing matched}
+         "spellings": [headword...] it may have been meant to be, nearest first, when
+         nothing matched it - but for the one shown, if one was,
+         "suggestions": [headword...] beginning as it does, when nothing matched}
 
         `cancel`, a threading.Event: once set, the lookup stops where it is - between one
         batch of an index and the next, or waiting for another lookup - and raises
@@ -784,12 +865,27 @@ class Library:
                 if results:
                     found = stem
                     break
-        suggestions = [] if results else self.suggestions(ready, word)
+        spellings = []
+        if not results:
+            if cancel is not None and cancel.is_set():
+                raise Stopped()
+            # Misspelt, perhaps: the spelling clearly meant is shown, as a stem is, and
+            # the others near it offered. With none clearly meant, all are offered.
+            near = self.spellings(ready, word)
+            meant = spelling.clear(near, fold(word))
+            if meant is not None:
+                results = self._gather(ready, [meant.key], meant.word)
+                if results:
+                    found = meant.word
+            spellings = [s.word for s in near
+                         if not results or s.key != meant.key]
+        suggestions = [] if results else [
+            s for s in self.suggestions(ready, word) if s not in spellings]
         # Those that could not be indexed, by name: with none other to search, "No
         # dictionaries found" was all the window said of one it had just tried.
         return {"word": word, "found": found, "results": results,
-                "suggestions": suggestions, "dictionaries": len(ready),
-                "unusable": list(self._unusable)}
+                "spellings": spellings, "suggestions": suggestions,
+                "dictionaries": len(ready), "unusable": list(self._unusable)}
 
 
 def _unreadable(error):
@@ -839,8 +935,11 @@ def as_markdown(lookup):
     plain-text view and in what Copy and Save wrote. Its suggestions are its
     headwords, and the word is what was typed or selected."""
     word, found = _markdown_escape(lookup["word"]), _markdown_escape(lookup["found"])
+    spellings = ", ".join(_markdown_escape(s) for s in lookup.get("spellings") or ())
     if not lookup["results"]:
         lines = [f"_No entry for “{word}”._"]
+        if spellings:
+            lines.append(f"Did you mean: {spellings}")
         if lookup["suggestions"]:
             lines.append("Nearby: " + ", ".join(_markdown_escape(suggestion)
                                                 for suggestion in lookup["suggestions"]))
@@ -848,6 +947,8 @@ def as_markdown(lookup):
     parts = []
     if lookup["found"] != lookup["word"]:
         parts.append(f"_No entry for “{word}”; showing “{found}”._")
+    if spellings:
+        parts.append(f"Or did you mean: {spellings}")
     for result in lookup["results"]:
         body = "\n\n".join(_markdown_escape(entry["text"]) for entry in result["entries"])
         parts.append(f"### {_markdown_escape(result['dictionary'])}\n\n{body}")

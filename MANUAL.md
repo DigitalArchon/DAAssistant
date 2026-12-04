@@ -929,8 +929,8 @@ worth, to answer from and quote.
   are links are not looked in. A compressed file is unpacked only as far as a lookup
   needs, and never to more than 64 times its own size, nor past 2 GB: no dictionary
   comes near that, but a file made to fill the memory does. The first lookup indexes
-  the headwords into `~/.cache/da-assistant/dictionaries.sqlite` - about 15 seconds and
-  120 MB for 2 GB of dictionaries - and other windows do not wait for it. A dictionary
+  the headwords into `~/.cache/da-assistant/dictionaries.sqlite` - about 20 seconds and
+  170 MB for 2 GB of dictionaries - and other windows do not wait for it. A dictionary
   is indexed again only when its files change: one replaced while the app runs, a newer
   edition copied over it, is read afresh at the next lookup. Nor is one whose files could
   not be indexed tried again before they change: what went wrong is kept with the
@@ -938,7 +938,8 @@ worth, to answer from and quote.
   short is indexed as far as it goes. The index is only a cache: one that cannot be read
   is set aside as `dictionaries.sqlite.broken` and made again, and what it has of a
   dictionary no longer in the folder goes. The first lookup after updating from 3.4
-  indexes every dictionary once more, for the new matching.
+  indexes every dictionary once more, for the new matching, and so does the first after
+  updating from 4.7, to file each headword with how it sounds, for spelling.
 - **Matching** ignores case, accents, punctuation and spacing, as GoldenDict's does:
   "e-mail" finds "email", "Łódź" finds "Lodz" and "encyclopædia" finds "encyclopaedia",
   and a word copied from a web page or a PDF with its curly apostrophe or long dash
@@ -949,7 +950,23 @@ worth, to answer from and quote.
   but punctuation ("?!") is found as written. A word's own entries come before those it
   only matches loosely ("well" before "we'll"). DSL headwords are found with or without
   their optional parts, and a common inflection falls back to its stem ("studies" ->
-  "study"). With no match, headwords starting with what you typed are offered instead.
+  "study").
+- **A word you cannot spell** is found as it was probably meant. With no headword
+  matching it, the headwords one slip from it - a letter left out, added or changed, or
+  two swapped - and those that sound nearly like it are compared with it, the slips of
+  someone unsure of a spelling counting for less than others: a vowel for another
+  ("seperate"), a doubled letter or not ("accomodate"), "ie" for "ei" ("recieve"), "f"
+  for "ph" ("fonetik", phonetic), a silent letter left out ("sycology", psychology). A
+  word in more of your dictionaries counts as a little nearer, being commoner. When one
+  is clearly nearest, its entries are shown - "No entry for “recieve”; showing
+  “receive”" - with the others nearly as near as links under **Or did you mean**. When
+  several are about as near ("gaurd": guard, gourd), they are offered as links under
+  **Did you mean**, and nothing is shown until you choose. A misspelt inflection is
+  found by its stem ("recieved" -> receive). A word of four letters or fewer is never
+  respelt by itself - too many words are a slip from it - nor one with a digit in it,
+  and a name is a little farther from a word typed in small letters ("nashun" is
+  nation, not Nashua). Headwords starting with what you typed are offered
+  too, under **Nearby**.
 - **Questions wait for a lookup**: one sent while a lookup is still running waits for it,
   so that its answer lands on the page it was asked about. **Stop** (or Escape) ends a
   lookup at once - indexing stops between one batch and the next, leaving the index as
@@ -983,7 +1000,16 @@ Alt+Right). Search from the box in the header: the best match opens at once - an
 titled exactly what you typed, the longest of several - and the others wait under
 **Results**. Words too common or too short to search for ("the", "who", "a") are left
 out, unless they are all there is: then all of them are searched for together, so *The
-Who* finds "Who, The". What is on the clipboard waits in the box, selected: Enter
+Who* finds "Who, The". A word that no article has is taken for a misspelling, and
+compared as Look up word compares one ([A word you cannot spell](#look-up-word)) with
+the words of the articles' titles, section headings and opening lines. When one
+spelling is clearly meant it is searched for instead, and the status line says so -
+"Nothing matches “Neitzsche”: showing “Nietzsche”" - with any others nearly as near at
+the top of **Results**. When several are about as near, nothing is searched for in
+their place: they wait at the top of **Results**, which opens, each a search of its own
+to choose. Those words are gathered the first time a search needs them, a few seconds
+once a run, and the status line says so meanwhile. A word found only in the body of
+articles, never in a title, a heading or an opening, is not offered as a spelling. What is on the clipboard waits in the box, selected: Enter
 searches for it, typing replaces it. Flash animations open in a window of their own.
 
 Questions are optional, and only about what you choose. **☆ Ask about this** tags the

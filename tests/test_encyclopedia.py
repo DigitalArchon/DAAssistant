@@ -541,6 +541,63 @@ class Search(DvdCase):
             shutil.rmtree(root)
 
 
+class Spelling(DvdCase):
+    """A word no article has, taken for a misspelling (Encyclopedia.find): put right
+    when it clearly is one, against the words of the titles, headings and openings."""
+
+    def other(self, articles):
+        """An encyclopedia imported from a made-up DVD of `articles` (EB's)."""
+        root = tempfile.mkdtemp(dir=self.dir)
+        make_dvd(root, {"EB": articles, "EBI": {}, "EBK": {}})
+        encyclopedia = Encyclopedia(types.SimpleNamespace(encyclopedia_dir=root),
+                                    data_dir=os.path.join(root, "data"))
+        encyclopedia.import_from(root)
+        return encyclopedia
+
+    def test_a_misspelt_word_is_put_right_and_what_was_searched_for_said(self):
+        found = self.imported().find("quuxlnad")
+        self.assertEqual(found["query"], "quuxland")
+        self.assertEqual(found["results"][0]["id"], 2)
+
+    def test_only_the_misspelt_word_is_put_right(self):
+        found = self.imported().find("moonbery diet")
+        self.assertEqual(found["query"], "moonberry diet")
+        self.assertEqual(found["results"][0]["id"], 1)
+
+    def test_a_word_the_index_has_is_left_as_it_is(self):
+        encyclopedia = self.imported()
+        self.assertEqual(encyclopedia.find("zorblax"), {
+            "query": "zorblax", "results": encyclopedia.search("zorblax"),
+            "spellings": []})
+        # Nor one that is only an inflection of one: the index stems its words.
+        self.assertEqual(encyclopedia.find("humming")["query"], "humming")
+
+    def test_with_none_clearly_meant_each_is_offered_and_nothing_put_right(self):
+        encyclopedia = self.other({7: page("Guard", "<p>One who keeps watch.</p>"),
+                                   8: page("Gourd", "<p>A hard-shelled fruit.</p>")})
+        found = encyclopedia.find("the gaurd")
+        self.assertEqual((found["query"], found["results"]), ("the gaurd", []))
+        self.assertCountEqual(found["spellings"], ["the Guard", "the Gourd"])
+        self.assertEqual(encyclopedia.find(found["spellings"][0])["results"][0]["title"],
+                         found["spellings"][0][4:])
+
+    def test_a_number_and_a_short_word_are_not_respelt(self):
+        encyclopedia = self.other({7: page("Battle of 1066", "<p>A made-up war.</p>")})
+        self.assertEqual(encyclopedia.find("1067")["spellings"], [])
+        self.assertEqual(encyclopedia.find("1067")["query"], "1067")
+
+    def test_the_words_are_of_the_import_in_use(self):
+        # Gathered once, and let go of with the database a new import replaces.
+        encyclopedia = self.imported()
+        self.assertEqual(encyclopedia.find("glimerfish")["spellings"], [])
+        root = tempfile.mkdtemp(dir=self.dir)
+        make_dvd(root, {"EB": {9: page("Glimmerfish", "<p>A fish of light.</p>")},
+                        "EBI": {}, "EBK": {}})
+        encyclopedia.import_from(root)
+        found = encyclopedia.find("glimerfish")
+        self.assertEqual((found["query"], found["results"][0]["id"]), ("Glimmerfish", 9))
+
+
 class Context(DvdCase):
     def test_a_short_article_goes_whole(self):
         text = self.imported().context(1, "what do they eat?")
@@ -1573,6 +1630,42 @@ class SearchWindow(EncyclopediaWindowCase):
             self.assertTrue(window.back_button.get_sensitive())
             window._go(-1)
             self.assertEqual(window.pane.current, ("article", 1))
+        finally:
+            window.destroy()
+
+    def test_a_misspelt_search_reads_what_was_meant_and_says_so(self):
+        window = self._window()
+        try:
+            self._searched(window, "quuxlnad")
+            self.assertEqual(window.pane.current, ("article", 2))
+            self.assertIn("Nothing matches “quuxlnad”: showing “quuxland”",
+                          window.status.get_text())
+            self.assertEqual(window.search_entry.get_text(), "quuxlnad")
+        finally:
+            window.destroy()
+
+    def test_other_spellings_head_the_results_and_each_is_searched_for(self):
+        root = tempfile.mkdtemp(dir=self.dir)
+        make_dvd(root, {"EB": {7: page("Guard", "<p>One who keeps watch.</p>"),
+                               8: page("Gourd", "<p>A hard-shelled fruit.</p>")},
+                        "EBI": {}, "EBK": {}})
+        self.encyclopedia.import_from(root)
+        window = self._window()
+        try:
+            window.search_entry.set_text("gaurd")
+            window.search_entry.emit("activate")
+            self.assertTrue(self._run_until(lambda: not window._looking))
+            self.assertIsNone(window.pane.current)
+            self.assertIn("did you mean one of the spellings under Results",
+                          window.status.get_text())
+            rows = window.results.get_children()
+            self.assertCountEqual([row.spelling for row in rows], ["Guard", "Gourd"])
+            self.assertTrue(window.results_button.get_sensitive())
+            window._on_result(window.results, rows[0])
+            self.assertTrue(self._run_until(lambda: not window._looking
+                                            and window.pane.current is not None))
+            self.assertEqual(window.search_entry.get_text(), rows[0].spelling)
+            self.assertEqual(window.header.get_title(), rows[0].spelling)
         finally:
             window.destroy()
 

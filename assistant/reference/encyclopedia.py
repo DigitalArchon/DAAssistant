@@ -18,6 +18,10 @@ not copied; they are read from the DVD folder when shown.
 A section is what follows one heading in an article, up to the next. The import and
 every later reading split articles with the same function, sections_of, so a section's
 row number in the index always points at the same text.
+
+A search for a word the index has never seen is taken for a misspelling, and put right
+where it clearly was one (find): against the words of every title, heading and article
+opening, gathered once a run - the index itself keeps only the stems of its words.
 """
 
 import bisect
@@ -34,8 +38,10 @@ import unicodedata
 from collections import Counter
 
 from .. import atomic, disk, paths
+from . import spelling
 from .axion import AxionError, Table, unpack  # noqa: F401  (AxionError: for callers)
 from .axion import MAX_VALUE
+from .dictionaries import fold
 from .files import open_file
 
 DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or
@@ -884,6 +890,33 @@ def fts_query(terms, any_of=False):
     return (" OR " if any_of else " ").join(quoted)
 
 
+# ---- spelling --------------------------------------------------------------
+
+# A word, for spelling: letters only, as the index's tokenizer splits them - "don't" is
+# "don" and "t", and "1066" is not one.
+_SPELT = re.compile(r"[^\W\d_]+")
+# What the words to spell by are gathered with: a third quicker over the forty
+# megabytes of titles and openings, and what has a digit or an underscore in it is left
+# out after, once for each way it is written.
+_GATHERED = re.compile(r"\w+")
+# Other spellings offered for a search, nearest first.
+MAX_SPELLINGS = 6
+# The rows of articles read at a time, for the words of their titles and openings: the
+# database's lock, which every search takes, is let go of between them.
+WORDS_BATCH = 5000
+# The most keys one lookup in the words brings back (see dictionaries.SOUND_ROWS).
+SOUND_ROWS = 5000
+# As often as a word need be in the titles, headings and openings to be as common as
+# can be, for spelling (spelling.ranked): a name in a hundred is no misspelling.
+COMMONEST = 100
+
+
+def spelling_key(word):
+    """A word's key for spelling: as a dictionary's headword is folded (case, accents),
+    so that the encyclopedia's words are compared as the dictionaries' are."""
+    return fold(word)
+
+
 # ---- the import ------------------------------------------------------------
 
 def _create(db):
@@ -1085,6 +1118,10 @@ class Encyclopedia:
         # remove: each a name of its own.
         self._partial = ()
         self._ended.set()
+        # The words of the titles, headings and openings, for spelling (_words): an
+        # in-memory database, made at the first search that needs it.
+        self._words = None
+        self._words_lock = threading.Lock()
 
     # ---- the database -----------------------------------------------------
 
@@ -1112,11 +1149,16 @@ class Encyclopedia:
             return self._db
 
     def close(self):
-        """Let go of the database, so a new import can take its place."""
+        """Let go of the database, so a new import can take its place - and of the
+        words gathered from it."""
         with self._lock:
             if self._db is not None:
                 self._db.close()
             self._db, self._meta = None, None
+        with self._words_lock:
+            if self._words is not None:
+                self._words.close()
+            self._words = None
 
     def status(self):
         """What has been imported, or None. Asked on the main loop (available, describe):
@@ -1293,6 +1335,157 @@ class Encyclopedia:
             out.append(dict(zip(("id", "library", "title", "summary", "image"), row),
                             library_name=LIBRARY_NAMES.get(row[1], "Encyclopedia")))
         return out
+
+    # ---- spelling -----------------------------------------------------------
+
+    def find(self, query, limit=10, status=None):
+        """search(), with a misspelt word put right: {"query": what was searched for -
+        `query`, or `query` put right - "results": what search() found for it,
+        "spellings": [other queries it may have been meant as, nearest first]}.
+
+        A word worth searching for that nothing in the index has is taken for a
+        misspelling, and put right when it is clearly one (spelling.clear). Otherwise
+        `query` is searched for as it is, and what it may have been meant as offered.
+        `status(message)` is told when the words to spell by are first gathered, which
+        takes a few seconds, once a run."""
+        query = " ".join((query or "").split())
+        fixed, spellings = self._spelt(query, status)
+        if fixed is not None:
+            results = self.search(fixed, limit=limit)
+            if results:
+                return {"query": fixed, "results": results, "spellings": spellings}
+            spellings = [fixed] + spellings
+        return {"query": query, "results": self.search(query, limit=limit),
+                "spellings": spellings}
+
+    def _spelt(self, query, status=None):
+        """(`query` with each misspelt word put right, or None if any is not clearly
+        meant as another; [other queries it may have been meant as]) - (None, []) for
+        one with no word the index has never seen."""
+        worth = set(query_terms(query)) or {w.lower() for w in _SPELT.findall(query)}
+        choices = []
+        for match in _SPELT.finditer(query):
+            word = match.group()
+            if word.lower() not in worth or not spelling.most(spelling_key(word)) \
+                    or self._known(word.lower()):
+                continue
+            if self._words is None and status:
+                status("Gathering the encyclopedia's words, to check the spelling… "
+                       "(once a run)")
+            near = self.spellings(word)
+            if near:
+                choices.append((match, near, spelling.clear(near, spelling_key(word))))
+        if not choices:
+            return None, []
+
+        def written(words):
+            """`query` with each misspelt word as `words` has it."""
+            out, last = [], 0
+            for (match, _near, _meant), word in zip(choices, words):
+                out.append(query[last:match.start()] + word)
+                last = match.end()
+            return "".join(out) + query[last:]
+
+        best = [(meant or near[0]).word for _match, near, meant in choices]
+        # The others offered: the first word not clearly meant - or, all of them clear,
+        # the first with others near it - spelt each other way, the rest at their best.
+        varied = next((i for i, (_m, _n, meant) in enumerate(choices) if meant is None),
+                      0)
+        others = []
+        for suggestion in choices[varied][1]:
+            words = list(best)
+            words[varied] = suggestion.word
+            others.append(written(words))
+        clear_all = all(meant is not None for _m, _n, meant in choices)
+        fixed = written(best) if clear_all else None
+        others = [q for q in dict.fromkeys(others) if q != fixed][:MAX_SPELLINGS]
+        return fixed, others
+
+    def _known(self, word):
+        """Whether anything in the index has `word` - or a word of its stem."""
+        return bool(self._query("SELECT 1 FROM text WHERE text MATCH ? LIMIT 1",
+                                (fts_query([word]),)))
+
+    def spellings(self, word, limit=MAX_SPELLINGS):
+        """[spelling.Suggestion] of the words of the titles, headings and openings that
+        `word` may be a misspelling of, nearest first, as many as are offered."""
+        key = spelling_key(word)
+        if not spelling.most(key):
+            return []
+        with self._words_lock:
+            db = self._words_db()
+            found = {}
+            near = sorted(spelling.variants(key))
+            for start in range(0, len(near), 500):
+                chunk = near[start:start + 500]
+                found.update((k, (w, n)) for k, w, n in db.execute(
+                    f"SELECT key, word, count FROM words "
+                    f"WHERE key IN ({','.join('?' * len(chunk))})", chunk))
+            codes = sorted(spelling.sound_variants(spelling.sound(key)))
+            shortest, longest = spelling.lengths(key)
+            for start in range(0, len(codes), 500):
+                chunk = codes[start:start + 500]
+                for k, w, n in db.execute(
+                        f"SELECT key, word, count FROM words "
+                        f"WHERE sound IN ({','.join('?' * len(chunk))}) "
+                        f"AND length(key) BETWEEN ? AND ? LIMIT ?",
+                        (*chunk, shortest, longest, SOUND_ROWS)):
+                    found.setdefault(k, (w, n))
+        return spelling.offered(spelling.ranked(key, found, word,
+                                                commonest=COMMONEST))[:limit]
+
+    def _words_db(self):
+        """The words of every title, heading and opening, each by its key with how it
+        is most often written, how often it is, and its sound - an in-memory database,
+        made once a run, at the first search that needs it. Called with _words_lock.
+
+        Not of the articles' whole text: that is in the index only as stems ("receiv"),
+        which are no use to offer, and reading it again would take minutes. Titles and
+        openings have the words searched for - names, places, things - and most of the
+        common ones besides."""
+        if self._words is not None:
+            return self._words
+        forms = Counter()
+        last = 0
+        while True:
+            rows = self._query("SELECT id, title, summary FROM articles WHERE id > ? "
+                               "ORDER BY id LIMIT ?", (last, WORDS_BATCH))
+            if not rows:
+                break
+            # In one piece: a call each was most of the time this takes.
+            forms.update(_GATHERED.findall("\n".join(
+                f"{title or ''}\n{summary or ''}" for _ident, title, summary in rows)))
+            last = rows[-1][0]
+        for heading, count in self._query("SELECT heading, COUNT(*) FROM sections "
+                                          "GROUP BY heading"):
+            for word in _GATHERED.findall(heading or ""):
+                forms[word] += count
+        words = {}                      # key -> [count, most often written, its count]
+        for form, count in forms.items():
+            if not _SPELT.fullmatch(form):
+                continue
+            key = spelling_key(form)
+            if len(key) < 2:
+                continue
+            entry = words.get(key)
+            if entry is None:
+                words[key] = [count, form, count]
+            else:
+                entry[0] += count
+                if count > entry[2]:
+                    entry[1], entry[2] = form, count
+        keys = list(words)
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        db.execute("CREATE TABLE words (key TEXT PRIMARY KEY, word TEXT, count INTEGER, "
+                   "sound TEXT)")
+        for start in range(0, len(keys), 20000):
+            chunk = keys[start:start + 20000]
+            db.executemany("INSERT INTO words VALUES (?, ?, ?, ?)",
+                           [(key, words[key][1], words[key][0], code) for key, code
+                            in zip(chunk, spelling.sounds(chunk))])
+        db.execute("CREATE INDEX words_sound ON words (sound)")
+        self._words = db
+        return db
 
     def sections(self, article):
         return sections_of(article["page"])

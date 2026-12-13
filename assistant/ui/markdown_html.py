@@ -261,13 +261,124 @@ def sanitise(raw_html, links=None):
     return parser.result()
 
 
+# A list item ("- x", "* x", "+ x", "1. x"), a thematic break ("- - -", "***"), and a
+# code fence with the language it names, as nest_lists reads them.
+_ITEM = re.compile(r"([-*+]|\d{1,9}\.)( +|$)")
+_BREAK = re.compile(r"([-*_])( *\1){2,} *$")
+_FENCE = re.compile(r"(`{3,}|~{3,})\s*([\w+#.-]*)")
+_TAB = 4            # Python-Markdown's: what a nested block is indented by
+
+
+def nest_lists(text):
+    """Re-indent what is inside list items the way Python-Markdown reads it.
+
+    Python-Markdown nests a block in a list item only when it is indented by four
+    spaces. Models write the CommonMark way: a nested item two spaces in under "- ",
+    three under "1. ". So a nested item showed as the text "- nested point" under a
+    numbered one, was flattened into the parent list under a bullet, and a paragraph
+    continuing a numbered item ended the list, the next number left as plain text.
+    Fenced code in an item - a command under "1. Install it:" - came out as one line
+    of inline code, the language's name first: Python-Markdown reads fences only
+    outside lists.
+
+    Here a line belongs to the deepest open item that it is indented under: to its
+    text's column, or two spaces past its marker, whichever is less (two, as models
+    nest under numbers too). It is moved to four spaces a level, keeping any indent of
+    its own beyond that, so code indented inside an item stays code. Fenced code in an
+    item becomes code indented inside it, its language kept (codehilite's ":::name"
+    line); fenced code anywhere is never read for list markers. Outside lists nothing
+    changes, and a line that is not indented after a blank line ends them."""
+    out = []
+    open_items = []       # (marker column, text column) of each open item, outermost first
+    fence = None          # while in fenced code: (characters, opener's indent, new indent,
+                          # whether it became indented code)
+    after_blank = False
+    loose = False         # the open item has a block of its own after a blank line
+    after_code = False    # fenced code in an item has just ended
+
+    def under(indent):
+        """How many open items `indent` is inside."""
+        depth = 0
+        for marker, content in open_items:
+            if indent >= min(content, marker + 2):
+                depth += 1
+            else:
+                break
+        return depth
+
+    def blank_line_first():
+        if out and out[-1].strip():
+            out.append("")
+
+    for line in (text or "").split("\n"):
+        body = line.lstrip(" \t")
+        indent = len(line[:len(line) - len(body)].expandtabs(_TAB))
+        if fence is not None:
+            chars, opener, target, as_code = fence
+            if body.startswith(chars) and not body.strip(chars[0]).strip():
+                fence = None
+                if as_code:
+                    after_code = True           # the closing fence goes: nothing to show
+                    continue
+            if body:
+                out.append(" " * (target + max(0, indent - opener)) + body)
+            else:
+                out.append("")
+            continue
+        if not body:
+            out.append(line)
+            after_blank = True
+            continue
+        item = None if _BREAK.match(body) else _ITEM.match(body)
+        if item:
+            depth = under(indent)
+            del open_items[depth:]
+            gap = len(item.group(2))
+            content = indent + len(item.group(1)) + (gap if 0 < gap <= 4 else 1)
+            open_items.append((indent, content))
+            if loose or after_code:
+                # After a paragraph or code of an item's own, Python-Markdown takes an
+                # item that follows at once for more of that paragraph.
+                blank_line_first()
+            out.append(" " * (_TAB * depth) + body)
+            loose = after_code = False
+        elif open_items and under(indent):
+            depth = under(indent)
+            del open_items[depth:]
+            new = _TAB * depth + max(0, indent - open_items[-1][1])
+            opened = _FENCE.match(body)
+            if opened:
+                blank_line_first()
+                code = _TAB * depth + _TAB
+                fence = (opened.group(1), indent, code, True)
+                if opened.group(2):
+                    out.append(" " * code + ":::" + opened.group(2))
+                continue
+            loose = loose or after_blank or after_code
+            if after_code:
+                blank_line_first()
+                after_code = False
+            out.append(" " * new + body)
+        else:
+            if after_blank or after_code:
+                open_items.clear()          # a paragraph after the list: it has ended
+                blank_line_first()
+                loose = after_code = False
+            out.append(line)                # a lazy continuation, or outside any list
+            opened = _FENCE.match(body)
+            if opened:
+                fence = (opened.group(1), indent, indent, False)
+        after_blank = False
+    return "\n".join(out)
+
+
 def render_markdown(text, links=None):
     """Markdown -> HTML, filtered through an allowlist. See _Sanitiser. `links` adds
     link schemes to the web's: an Ask Encyclopedia answer's citations, made links by the
     app (enc://cite/). A model could write one too; all it can do is open one of the
     passages the answer was given, which the window checks it was."""
     try:
-        rendered = markdown.markdown(text or "", extensions=EXTENSIONS,
+        rendered = markdown.markdown(nest_lists(text), extensions=EXTENSIONS,
                                      extension_configs=EXTENSION_CONFIG)
     except Exception:
         # Never show raw markup on a renderer failure - show readable plain text.

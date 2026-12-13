@@ -15,6 +15,7 @@ from assistant import imaging
 from assistant.capture.cli import SLURP_GEOMETRY
 from assistant.config import Config
 from assistant.llm import attach_image, strip_internal_keys
+from assistant.ui import markdown_html
 from assistant.ui.markdown_html import render_markdown
 
 
@@ -232,6 +233,72 @@ class MarkdownRendering(unittest.TestCase):
         out = render_markdown("`if a < b`")
         self.assertIn("&lt;", out)
         self.assertNotIn("&amp;lt;", out)
+
+
+def tags(html):
+    """The page's structure: its tags and words, whitespace aside."""
+    import re
+    return re.sub(r"\s+", " ", re.sub(r">\s+<", "><", html)).strip()
+
+
+class NestedListsAsModelsWriteThem(unittest.TestCase):
+    """Python-Markdown nests a block in a list item only four spaces in; models write
+    two under "- " and three under "1. ", as CommonMark has it. A nested item showed as
+    the text "- point" under a number, was flattened into its parent list under a
+    bullet, a second paragraph of a numbered item ended the list, and a fenced command
+    under "1. Install it:" came out as one line of inline code (markdown_html.nest_lists)."""
+
+    def test_three_spaces_under_a_number(self):
+        self.assertIn("<li>Second<ul><li>nested</li></ul></li>",
+                      tags(render_markdown("1. First\n2. Second\n   - nested")))
+
+    def test_two_spaces_under_a_bullet_is_not_flattened(self):
+        self.assertEqual(
+            tags(render_markdown("- a\n  - nested\n- b")),
+            "<ul><li>a<ul><li>nested</li></ul></li><li>b</li></ul>")
+
+    def test_two_spaces_under_a_number_and_three_levels(self):
+        self.assertIn("<li>a<ul><li>b</li></ul></li><li>c</li>",
+                      tags(render_markdown("1. a\n  - b\n2. c")))
+        self.assertIn("<li>a<ul><li>b<ul><li>c</li></ul></li></ul></li><li>d</li>",
+                      tags(render_markdown("- a\n  - b\n    - c\n- d")))
+
+    def test_four_spaces_still_nest(self):
+        self.assertIn("<li>a<ul><li>nested</li></ul></li>",
+                      tags(render_markdown("- a\n    - nested")))
+
+    def test_a_second_paragraph_keeps_the_list_going(self):
+        html = tags(render_markdown("1. One\n\n   More of one\n   on two lines\n2. Two"))
+        self.assertIn("<p>More of one<br> on two lines</p></li><li><p>Two</p></li></ol>",
+                      html)
+        self.assertEqual(html.count("<ol>"), 1)
+
+    def test_fenced_code_in_an_item_is_code_in_it(self):
+        html = tags(render_markdown(
+            "1. Install it:\n   ```bash\n   pip install x\n   ```\n   Then run it.\n2. Use it"))
+        self.assertIn("<li><p>Install it:</p><div class=\"codehilite\"><pre>", html)
+        self.assertIn("pip", html)
+        self.assertNotIn("bash pip", html)            # the language's name, not code
+        self.assertNotIn("<code>bash", html)
+        self.assertIn("<p>Then run it.</p></li><li><p>Use it</p></li></ol>", html)
+
+    def test_code_and_text_outside_lists_are_left_alone(self):
+        fenced = "```\n- not a list\n  - nor this\n```\n\n- real"
+        self.assertIn("- not a list", render_markdown(fenced))
+        self.assertIn("<pre>", render_markdown("Text\n\n    indented code"))
+        self.assertIn("<hr>", render_markdown("- a\n\n- - -\n\ntext"))
+        for text in ("**Bold** start\n* item", "- long\nwrapped lazily\n- b",
+                     "| a | b |\n|---|---|\n| 1 | 2 |", "- a\n- b\n\nAfter.\n\n    code"):
+            self.assertEqual(markdown_html.nest_lists(text), text)
+
+    def test_a_long_answer_is_still_quick(self):
+        # Rendered whole on the main loop several times a second while it streams.
+        import time
+        text = "\n".join(f"{n}. item {n}\n   - point\n     more\n   ```\n   code\n   ```"
+                         for n in range(1, 3001))
+        started = time.perf_counter()
+        markdown_html.nest_lists(text)
+        self.assertLess(time.perf_counter() - started, 0.5)
 
 
 if __name__ == "__main__":

@@ -627,6 +627,59 @@ assert gtkcompat._USABLE_WEBKIT is None
             load.assert_called_once_with()
 
 
+class NoGraphicsDriverThreadsForWebKit(unittest.TestCase):
+    """WebKit's DMA-BUF renderer set up OpenGL in the app's own process when its first
+    object was made, and the driver kept its threads for the life of the process: 17 of
+    the 23 threads left once a chat window had closed, with Mesa's software renderer on
+    8 CPUs. gtkcompat switches it off before anything starts, for the app and its web
+    processes only. Each case is a fresh interpreter: gtkcompat does this on import."""
+
+    def run_python(self, code, **env):
+        environ = {k: v for k, v in os.environ.items()
+                   if k != gtkcompat.DMABUF_SWITCH}
+        environ.update(env)
+        result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=30,
+                                capture_output=True, text=True, env=environ)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_off_for_the_app_and_back_as_it_was_for_what_it_starts(self):
+        self.run_python("""
+import os
+from assistant import gtkcompat, hostenv
+assert os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] == "1"
+assert "WEBKIT_DISABLE_DMABUF_RENDERER" not in hostenv.host_env()
+""")
+
+    def test_a_value_of_the_users_own_wins(self):
+        self.run_python("""
+import os
+from assistant import gtkcompat, hostenv
+assert os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] == "0"
+assert "WEBKIT_DISABLE_DMABUF_RENDERER" not in hostenv._own
+""", WEBKIT_DISABLE_DMABUF_RENDERER="0")
+
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "needs a display")
+    @unittest.skipUnless(gtkcompat.has_webkit(), "needs WebKitGTK")
+    def test_the_first_webkit_object_starts_no_driver_threads(self):
+        # Without the switch, a bare Settings() started 21 threads here: GLib's own, which
+        # the running app has anyway, and 17 of Mesa's (llvmpipe-0..7, 8 unnamed, disk$0).
+        out = self.run_python("""
+import collections, json, os
+names = lambda: collections.Counter(open(f"/proc/self/task/{t}/comm").read().strip()
+                                    for t in os.listdir("/proc/self/task"))
+from assistant import gtkcompat
+before = names()
+assert gtkcompat.has_webkit()
+gtkcompat._WEBKIT.Settings()
+print(json.dumps(names() - before))
+""")
+        started = json.loads(out.splitlines()[-1])
+        for glibs_own in ("gmain", "gdbus", "pool-spawner"):
+            started.pop(glibs_own, None)
+        self.assertLessEqual(sum(started.values()), 1, started)
+
+
 class ThemeThatTheDesktopAskedForButCannotSupply(TempDir):
     """An AppImage is styled by the host: the name comes from the desktop, the theme
     from /usr/share/themes. When only the first arrives, GTK silently draws Adwaita and

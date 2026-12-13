@@ -57,8 +57,10 @@ class HostEnvironmentHandback(unittest.TestCase):
         os.environ.update(self._saved)
 
     def test_outside_an_appimage_children_inherit_unchanged(self):
+        # With nothing set for the app alone: gtkcompat sets WebKit's DMA-BUF switch so.
         os.environ.pop(hostenv.KEYS, None)
-        self.assertIsNone(hostenv.host_env())
+        with mock.patch.dict(hostenv._own, clear=True):
+            self.assertIsNone(hostenv.host_env())
 
     def test_overridden_variables_are_restored_to_the_host_values(self):
         os.environ[hostenv.KEYS] = "LD_LIBRARY_PATH PYTHONHOME"
@@ -123,13 +125,30 @@ class HostEnvironmentHandback(unittest.TestCase):
         self.assertIn(hostenv.KEYS, context.unset)
 
     def test_outside_an_appimage_a_link_opens_with_ours(self):
+        # With nothing set for the app alone (see the next test for what is).
         os.environ.pop(hostenv.KEYS, None)
         launched = []
         from gi.repository import Gio
         with mock.patch.object(Gio.AppInfo, "launch_default_for_uri",
-                               lambda uri, context: launched.append(context)):
+                               lambda uri, context: launched.append(context)), \
+                mock.patch.dict(hostenv._own, clear=True):
             hostenv.open_uri("mailto:someone@example.org")
         self.assertEqual(launched, [None])
+
+    def test_a_browser_opened_from_a_link_keeps_its_own_gpu_compositing(self):
+        # gtkcompat turns WebKit's DMA-BUF renderer off for the app alone: a WebKitGTK
+        # browser started from a link must not inherit that.
+        os.environ.pop(hostenv.KEYS, None)
+        launched = []
+        from gi.repository import Gio
+        with mock.patch.dict(hostenv._own, {"WEBKIT_DISABLE_DMABUF_RENDERER": None},
+                             clear=True), \
+                mock.patch.dict(os.environ, {"WEBKIT_DISABLE_DMABUF_RENDERER": "1"}), \
+                mock.patch.object(Gio.AppInfo, "launch_default_for_uri",
+                                  lambda uri, context: launched.append(context)):
+            hostenv.open_uri("https://example.org/")
+        self.assertNotIn("WEBKIT_DISABLE_DMABUF_RENDERER=1",
+                         launched[0].get_environment() or [])
 
     def test_unrelated_variables_are_passed_through(self):
         with mock.patch.dict(os.environ, {hostenv.KEYS: "LD_LIBRARY_PATH",

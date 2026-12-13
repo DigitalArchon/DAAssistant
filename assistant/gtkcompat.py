@@ -10,8 +10,12 @@ This module also resolves the tray indicator namespace. Hardcoding
 program before GTK starts (PROGRAM).
 """
 
+import os
+
 import gi
 from gi.repository import GLib
+
+from . import hostenv
 
 # The program's name, which GTK gives the app's windows - WM_CLASS on X11, the app id on
 # Wayland - and by which the desktop ties them to a launcher: da-assistant.desktop, its
@@ -22,6 +26,19 @@ from gi.repository import GLib
 # named after it is the hidden one the portal needs (keybindings.app_entry).
 PROGRAM = "da-assistant"
 GLib.set_prgname(PROGRAM)
+
+# WebKit's DMA-BUF renderer sets up OpenGL in this process as soon as the first WebKit
+# object is made, even a bare Settings(), and the GL driver keeps its threads for as long
+# as the process lives. With Mesa's software renderer (no GPU, or a VM) that was 17
+# threads on an 8-CPU machine, all still there long after the last window had closed.
+# Without the DMA-BUF renderer, WebKit paints pages on the CPU in its web process, which
+# ends with its window. That is what it already does with NVIDIA's driver, and a chat
+# transcript needs no more. Set here, before GTK, WebKit or any thread starts, for this
+# process and its web processes only: the programs the app starts get the value they had
+# (hostenv.host_env). A value of the user's own wins, so =0 brings GPU compositing back.
+DMABUF_SWITCH = "WEBKIT_DISABLE_DMABUF_RENDERER"
+if DMABUF_SWITCH not in os.environ:
+    hostenv.set_own(DMABUF_SWITCH, "1")
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")

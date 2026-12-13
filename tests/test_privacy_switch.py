@@ -179,6 +179,7 @@ class OpenConversationsGoPrivate(TempConfig):
 
         class Stub:
             _on_privacy_toggled = Assistant._on_privacy_toggled
+            _import_private_client = Assistant._import_private_client
             _make_open_windows_private = Assistant._make_open_windows_private
 
             def __init__(stub):

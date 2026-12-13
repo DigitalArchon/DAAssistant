@@ -609,6 +609,29 @@ class TinfoilsClientIsNotImportedOnTheMainLoop(unittest.TestCase):
             assistant._import_private_client()
         check.assert_called_once_with()
 
+    def test_only_models_in_use_need_the_client_at_startup(self):
+        from assistant import app, sealed
+        from assistant.config import DEFAULTS
+        from types import SimpleNamespace
+        tray = app.Assistant.__new__(app.Assistant)
+        tray.config = SimpleNamespace(**DEFAULTS)
+        with mock.patch.object(sealed, "known", return_value=None), \
+                mock.patch.object(sealed, "check") as check:
+            tray._import_private_client()
+            check.assert_not_called()  # inactive private/ defaults
+            tray.config.vision_provider = "tinfoil"
+            tray._import_private_client()
+            check.assert_called_once_with()
+            check.reset_mock()
+            tray.config.privacy_mode = True
+            tray.config.private_text_model = "Chutes::a/b-TEE"
+            tray.config.private_vision_model = tray.config.private_premium_model = "TEE/x"
+            tray._import_private_client()
+            check.assert_not_called()  # the ordinary vision provider is inactive now
+            tray.config.private_premium_model = "Tinfoil::glm"
+            tray._import_private_client()
+            check.assert_called_once_with()
+
 
 
 class MoreOfTheSameKind(unittest.TestCase):

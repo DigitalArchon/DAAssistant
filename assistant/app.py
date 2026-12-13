@@ -17,13 +17,21 @@ from .hotkeys import (ACTIONS, CUSTOM_ACTIONS, ENCYCLOPEDIA_ACTIONS, HotkeyManag
 from .llm import LLMClient, LLMError
 from .reference.encyclopedia import Encyclopedia
 from .reference.dictionaries import Library
-from .ui.chat import ChatWindow
 from .ui.dialogs import (CaptureReviewDialog, SettingsDialog, TextReviewDialog,
                          use_saved_key_there)
 from .ui.tray import NO_TRAY, Tray
 
 # How long quitting may take: what has not ended by then is left, and the process ends.
 QUIT_SECONDS = 5
+
+
+def _open_chats():
+    """Include encyclopedia readers, without loading WebKit just to check for chats."""
+    from . import ui
+    chat = getattr(ui, "chat", None)
+    if chat is None:
+        return []
+    return [w for w in Gtk.Window.list_toplevels() if isinstance(w, chat.ChatWindow)]
 
 
 class Assistant:
@@ -40,8 +48,6 @@ class Assistant:
         keychain.when_answering(lambda: GLib.idle_add(self._keyring_answered))
         proxy.apply(self.config)
         self.client = LLMClient(self.config)
-        # Tinfoil's client, imported once on a thread of its own: some 1,200 modules,
-        # which the first private request asked for on the main loop.
         self._import_private_client()
         self.capture = CaptureManager()
         self.dictionaries = Library(self.config)
@@ -195,16 +201,19 @@ class Assistant:
         return False
 
     def _import_private_client(self):
-        """sealed.check() - Tinfoil's client imported off the main loop - where Privacy
-        Mode or a private model needs it, so that the main loop finds it known
-        (sealed.known) and never imports it itself (PrivacySession.start(wait=False))."""
-        needs = any(privacy_module.kind_of(getattr(self.config, key, "") or "")
-                    == privacy_module.E2EE
-                    for key in ("private_text_model", "private_premium_model",
-                                "private_vision_model")) or any(
-            getattr(self.config, provider_key, "") == "tinfoil"
-            for _model_key, provider_key in providers.ROLES.values())
-        if needs or self.config.privacy_mode:
+        """Check Tinfoil's client off the main loop for the active set of models.
+
+        Even a new install has private/ models filled in. Checking them while
+        Privacy Mode is off kept some 1,200 unused modules in the tray process.
+        """
+        if self.config.privacy_mode:
+            needs = any(privacy_module.needs_tinfoil(getattr(self.config, key, ""))
+                        for key in ("private_text_model", "private_premium_model",
+                                    "private_vision_model"))
+        else:
+            needs = any(getattr(self.config, key, "") == providers.TINFOIL
+                        for _model, key in providers.ROLES.values())
+        if needs:
             from . import sealed
             if sealed.known() is None:
                 sealed.check()
@@ -354,6 +363,7 @@ class Assistant:
 
     def _on_privacy_toggled(self, widget):
         self.config.privacy_mode = widget.get_active()
+        self._import_private_client()
         self._refresh_reviews()
         unsaved = ""
         try:
@@ -395,11 +405,9 @@ class Assistant:
         a citation followed from a private answer is read and asked about privately.
         One whose private models cannot be used holds its Send instead, never falling
         back to the ordinary models. Returns (made private, held)."""
-        from .ui.chat import ChatWindow
         upgraded = held = 0
-        for window in Gtk.Window.list_toplevels():
-            if not isinstance(window, ChatWindow) or window.privacy is not None \
-                    or window._destroyed:
+        for window in _open_chats():
+            if window.privacy is not None or window._destroyed:
                 continue
             try:
                 session = privacy_module.PrivacySession.start(
@@ -414,16 +422,12 @@ class Assistant:
     def _settings_changed_in_chats(self):
         """Every open conversation names the model its next message goes to, and offers
         the search, as the settings now have them (ChatWindow.settings_changed)."""
-        from .ui.chat import ChatWindow
-        for window in Gtk.Window.list_toplevels():
-            if isinstance(window, ChatWindow):
-                window.settings_changed()
+        for window in _open_chats():
+            window.settings_changed()
 
     def _release_privacy_holds(self):
-        from .ui.chat import ChatWindow
-        for window in Gtk.Window.list_toplevels():
-            if isinstance(window, ChatWindow):
-                window.release_privacy_hold()
+        for window in _open_chats():
+            window.release_privacy_hold()
 
     def _sync_privacy_item(self):
         """Settings can change privacy_mode too; keep the tray's tick honest without
@@ -533,6 +537,7 @@ class Assistant:
                    privacy=None, screenshot=None, plain_display=None):
         """`plain_display`, with a preflight whose `display` says it is under way, is
         what the question shows should it fail or be stopped."""
+        from .ui.chat import ChatWindow
         first = {"role": "user", "content": prompt, "display": display}
         if plain_display is not None:
             first["plain_display"] = plain_display
@@ -1003,6 +1008,7 @@ class Assistant:
         privacy = self._start_privacy((self._answer_role(),))
         if privacy is False:
             return
+        from .ui.chat import ChatWindow
         ChatWindow(self, "Ask anything", [],
                    system=prompts.ask_anything_system(self.config.default_language),
                    privacy=privacy)
@@ -1137,6 +1143,7 @@ class Assistant:
         privacy = self._start_privacy((self._answer_role(),))
         if privacy is False:
             return
+        from .ui.chat import ChatWindow
         ChatWindow(self, "Look up", [], web_search=False,
                    system=prompts.lookup_system(self.config.default_language),
                    privacy=privacy, lookup=self.dictionaries.look_up,
@@ -1163,7 +1170,6 @@ class Assistant:
         elsewhere - is searched for at once, in a `new_window`, which is the one kept
         from then on.
         """
-        from .ui.encyclopedia_windows import SearchEncyclopediaWindow
         if not self._encyclopedia_ready():
             return
         reader = self._reader
@@ -1179,9 +1185,18 @@ class Assistant:
             return
         copied = query if query else None if target else self._word_from_clipboard(
             limit=120, strip=" \"'()[]{}«»“”‘’")
+
+        def closed(window):
+            # A newer reader may already have taken over. Don't keep the closed
+            # window's conversation, tags and article history alive in the tray.
+            if self._reader is window:
+                self._reader = None
+
+        from .ui.encyclopedia_windows import SearchEncyclopediaWindow
         self._reader = SearchEncyclopediaWindow(self, self.encyclopedia, query=copied,
                                                 target=target, highlight=highlight,
                                                 privacy=privacy, search_now=bool(query))
+        self._reader.connect("destroy", closed)
 
     def ask_encyclopedia(self):
         """Ask a question and have it answered from the encyclopedia - planned, searched,
@@ -1189,12 +1204,12 @@ class Assistant:
         search never leaves this machine; what is sent is the question and the
         passages found, privately in Privacy Mode. A question on the clipboard waits in
         the message box, selected."""
-        from .ui.encyclopedia_windows import AskEncyclopediaWindow
         if not self._encyclopedia_ready():
             return
         privacy = self._start_privacy((self._answer_role(),))
         if privacy is False:
             return
+        from .ui.encyclopedia_windows import AskEncyclopediaWindow
         AskEncyclopediaWindow(self, self.encyclopedia, privacy=privacy,
                               question=self._word_from_clipboard(
                                   limit=300, strip=" \"'()[]{}«»“”‘’"))
@@ -1443,13 +1458,6 @@ class Assistant:
         print(f"  tray backend  : {self.tray.kind}")
         from . import theming
         print(f"  gtk theme     : {theming.theme_line()}")
-        if not gtkcompat.has_webkit():
-            # Said out loud at startup: it changes what every chat window looks like,
-            # and the reason is otherwise a warning nobody was there to read.
-            print(f"  chat view     : {gtkcompat.webkit_status()}")
-            advice = gtkcompat.webkit_advice()
-            if advice:
-                print(advice)
         unbound = set(self.hotkeys.problems) & set(self.hotkeys.wanted)
         print(f"  hotkeys       : {self.hotkeys.mode} ({self.hotkeys.detail}), "
               f"{len(self.hotkeys.wanted) - len(unbound)} of "

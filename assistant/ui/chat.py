@@ -12,7 +12,7 @@ import stat
 import time
 from urllib.parse import quote, unquote
 
-from .. import errors, gtkcompat, webkitguard
+from .. import collector, errors, gtkcompat, webkitguard
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from . import (bubbles, find, keys, lookups, markdown_html,
@@ -26,6 +26,9 @@ if gtkcompat.has_webkit():
     from gi.repository import WebKit2
 else:  # pragma: no cover - only on systems without the typelib
     WebKit2 = None
+    # Report the fallback when the first chat or reader needs the renderer.
+    print(f"  chat view     : {gtkcompat.webkit_status()}")
+    print(gtkcompat.webkit_advice())
 
 STREAM_REDRAW_INTERVAL = 0.08   # seconds; throttles JS updates during streaming
 
@@ -3269,3 +3272,4 @@ class ChatWindow(Gtk.Window):
         # opens a window a test, ran a machine out of memory that way.
         if self.webview is not None:
             self.webview = None
+        collector.trim_after_collection()

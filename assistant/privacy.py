@@ -314,6 +314,11 @@ def service_of(model):
     return reference(model)[0] or "nanogpt"
 
 
+def needs_tinfoil(model):
+    """NanoGPT private/ and direct Tinfoil use its SDK. Chutes has its own client."""
+    return is_private_mode(model) or service_of(model) == "tinfoil"
+
+
 def offers_private_mode(api_url):
     try:
         host = urlparse(api_url or "").hostname
@@ -2200,7 +2205,6 @@ class PrivacySession:
         self._sealed_factory = sealed_factory
         self._lock = threading.RLock()
         self._tee = {}
-        self._sealed = None
         self._sealed_by = {}            # service -> its end-to-end encrypted client
         self._attesting = {}            # model -> _Attesting, while it is attested
         self.attestations = {}          # model -> Attestation, newest check
@@ -2330,9 +2334,12 @@ class PrivacySession:
                 raise PrivacyError(f"{model} is end-to-end encrypted through nano-gpt, "
                                    f"and the API URL is not nano-gpt's")
             from . import sealed
-            ok, message = sealed.available()
-            if not ok:
-                raise PrivacyError(message)
+            # A user can select a private/ model before the background SDK check
+            # finishes. As in start(wait=False), leave a cold import to the worker.
+            # PrivateModeClient requires a successful import before any request.
+            answer = sealed.known()
+            if answer is not None and not answer[0]:
+                raise PrivacyError(answer[1])
         with self._lock:
             if model not in self._models:
                 self._models.append(model)
@@ -2369,33 +2376,33 @@ class PrivacySession:
         Chutes' (chutes.py) for theirs. One per service and conversation, so its models
         share one attestation, renewed as each client says, and a cache secret - ours,
         random, never stored - lasts exactly as long as the conversation."""
-        service = service_of(model) if model is not None else None
-        if service in REFERENCE_SERVICES:
-            with self._lock:
-                client = self._sealed_by.get(service)
-                if client is None:
-                    address, key, saved = self.services.get(service) or ("", "", "")
-                    if service == "tinfoil":
-                        from .tinfoil_direct import TinfoilDirectClient as factory
-                    else:
-                        from .chutes import ChutesClient as factory
-                    client = factory(address, key, key_saved_for=saved,
-                                     request_timeout=self.request_timeout)
-                    # The client names its models by their own ids; the session by
-                    # their references.
-                    client.reattested = lambda own, attestation, service=service: \
-                        self._reattested(self._reference_for(service, own), attestation)
-                    self._sealed_by[service] = client
-                return client
+        service = service_of(model) or "nanogpt"
+        # A first client may import the SDK. Build it outside the lock that the
+        # model menu needs, then keep one client even if two models started at once.
         with self._lock:
-            if self._sealed is None:
-                factory = self._sealed_factory
-                if factory is None:
-                    from . import sealed
-                    factory = sealed.PrivateModeClient
-                self._sealed = factory(self.api_url, self.api_key, self.request_timeout)
-                self._sealed.reattested = self._reattested
-            return self._sealed
+            if service in self._sealed_by:
+                return self._sealed_by[service]
+        if service in REFERENCE_SERVICES:
+            address, key, saved = self.services.get(service) or ("", "", "")
+            if service == "tinfoil":
+                from .tinfoil_direct import TinfoilDirectClient as factory
+            else:
+                from .chutes import ChutesClient as factory
+            client = factory(address, key, key_saved_for=saved,
+                             request_timeout=self.request_timeout)
+            # The client names its models by their own ids; the session by
+            # their references.
+            client.reattested = lambda own, attestation, service=service: \
+                self._reattested(self._reference_for(service, own), attestation)
+        else:
+            factory = self._sealed_factory
+            if factory is None:
+                from . import sealed
+                factory = sealed.PrivateModeClient
+            client = factory(self.api_url, self.api_key, self.request_timeout)
+            client.reattested = self._reattested
+        with self._lock:
+            return self._sealed_by.setdefault(service, client)
 
     def _reference_for(self, service, own):
         """This conversation's reference to `service`'s model `own` ("Tinfoil::x")."""
@@ -2547,7 +2554,7 @@ class PrivacySession:
             recovered = model in self._refused
             self._refused.discard(model)
         if attestation.kind == E2EE:
-            client = self._sealed_by.get(service_of(model)) or self._sealed
+            client = self._sealed_by.get(service_of(model))
             if client is not None and (attestation.proof is not None
                                        or service_of(model) == "chutes"):
                 client.accept(attestation)

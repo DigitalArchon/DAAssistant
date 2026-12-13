@@ -160,6 +160,24 @@ class DvdCase(unittest.TestCase):
 
 
 class Collector(unittest.TestCase):
+    def test_returning_memory_is_coalesced_and_off_the_main_loop(self):
+        ran = threading.Event()
+        threads = []
+
+        def trim():
+            threads.append(threading.current_thread())
+            ran.set()
+
+        with mock.patch.object(collector, "_trim_pending", False), \
+                mock.patch.object(collector, "_trim", trim):
+            collector.trim_after_collection()
+            collector.trim_after_collection()
+            collector._collect()
+            self.assertTrue(ran.wait(2))
+            self.assertFalse(collector._trim_pending)
+            self.assertEqual(len(threads), 1)
+            self.assertIsNot(threads[0], threading.main_thread())
+
     def test_cycles_are_collected_on_the_main_loop_only(self):
         import gc
         collector.install()

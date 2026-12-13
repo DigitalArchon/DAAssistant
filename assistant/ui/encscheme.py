@@ -45,7 +45,7 @@ MAX_SWF = 64 * 1024 * 1024
 REQUEST_SECONDS = disk.SHARE_SECONDS
 
 _encyclopedia = None
-_context = None
+_context = None         # GObject weak reference, owned by the live views
 
 
 def install(encyclopedia):
@@ -72,16 +72,21 @@ def context():
     as every folder of the app's own is: WebKit makes them with the umask's permissions
     (0775 or 0755), which left the data folder, and what WebKit keeps in it, open to
     every user of the computer."""
+    # Each view owns the native context. Keeping a strong reference here kept
+    # WebKit's network process running even after the last window closed. A
+    # Python weakref would follow only the wrapper, which can go away sooner.
     global _context
-    if _context is None and WebKit2 is not None:
+    current = _context() if _context is not None else None
+    if current is None and WebKit2 is not None:
         for folder in webkit_folders():
             paths.own_folder(folder)
-        _context = WebKit2.WebContext.new()
-        _context.register_uri_scheme(SCHEME, _on_request)
-        security = _context.get_security_manager()
+        current = WebKit2.WebContext.new()
+        current.register_uri_scheme(SCHEME, _on_request)
+        security = current.get_security_manager()
         security.register_uri_scheme_as_secure(SCHEME)
         security.register_uri_scheme_as_cors_enabled(SCHEME)
-    return _context
+        _context = current.weak_ref()
+    return current
 
 
 def resolve(uri, encyclopedia=None):

@@ -1460,12 +1460,11 @@ class SettingsDialog(Gtk.Dialog):
         self.e2ee_status = e2ee = Gtk.Label(xalign=0, wrap=True, max_width_chars=78)
         e2ee.get_style_context().add_class("dim-label")
         page.pack_start(e2ee, False, False, 0)
+        self._sdk_asked = False
         self._show_e2ee()
-        if sealed.known() is None:
-            # Finding out imports Tinfoil's client, most of a second the first time and
-            # every window frozen for it if done here. A thread of its own does it, and
-            # the line above and the problems it bears on are filled in when it has.
-            sealed.check(lambda _answer: GLib.idle_add(self._on_e2ee_known))
+        # All pages are built when Settings opens. Only this one shows the SDK
+        # status. Save may need the answer sooner, even on another page.
+        page.connect("map", self._check_e2ee)
 
         check_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.attest_button = Gtk.Button.new_with_label("Check attestation")
@@ -1479,6 +1478,15 @@ class SettingsDialog(Gtk.Dialog):
         self.attest_result.set_selectable(True)
         page.pack_start(self.attest_result, False, False, 0)
         return page
+
+    def _check_e2ee(self, _page=None):
+        if self._sdk_asked:
+            return
+        self._sdk_asked = True
+        if sealed.known() is None:
+            sealed.check(lambda _answer: GLib.idle_add(self._on_e2ee_known))
+        else:
+            GLib.idle_add(self._on_e2ee_known)
 
     def _show_e2ee(self):
         """Whether Tinfoil's client can be used, as far as is known yet."""
@@ -1529,17 +1537,16 @@ class SettingsDialog(Gtk.Dialog):
                                    "models, Tinfoil's, and Chutes' -TEE ones only")
         # Not waiting to hear whether Tinfoil's client can be used: _on_e2ee_known comes
         # back here when that is known. Until then Save waits too, if it matters.
-        found = privacy_module.problems(self._staged(), wait=False)
-        unsure = sealed.known() is None and any(
-            privacy_module.service_of(self.entries[key].get_text().strip())
-            in ("tinfoil",) or privacy_module.is_private_mode(
-                self.entries[key].get_text().strip())
-            for key in self.privacy_kinds)
         enabled = self.privacy_enabled.get_active()
+        private = {key: self.entries[key].get_text().strip() for key in self.privacy_kinds}
+        unsure = sealed.known() is None and any(
+            privacy_module.needs_tinfoil(model) for model in private.values())
+        if enabled and unsure:
+            self._check_e2ee()
+        found = privacy_module.problems(self._staged(), wait=False)
         # Models at different levels of privacy, which would share a conversation about
         # a capture (the vision model reads it for the answering one): such operations
         # are refused (PrivacySession.start); said here, Save not held for it.
-        private = {key: self.entries[key].get_text().strip() for key in self.privacy_kinds}
         mixed = privacy_module.held_below(
             [("text", private.get("private_text_model", "")),
              ("vision", private.get("private_vision_model", ""))]) or \

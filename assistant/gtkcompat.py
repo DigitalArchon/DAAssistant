@@ -15,8 +15,8 @@ from gi.repository import GLib
 
 # The program's name, which GTK gives the app's windows - WM_CLASS on X11, the app id on
 # Wayland - and by which the desktop ties them to a launcher: da-assistant.desktop, its
-# StartupWMClass the same. GTK takes argv[0]'s when it initialises, and importing WebKit2
-# below initialises it, so it is set first: argv[0]'s was "run-assistant", which no
+# StartupWMClass the same. GTK takes argv[0]'s when it initialises, so this is set
+# before the first GTK import. argv[0]'s was "run-assistant", which no
 # entry is called, and the windows had a generic icon and, on Wayland, a dock entry of
 # their own. Not APP_ID: that is the D-Bus name and the portal's app id, and the entry
 # named after it is the hidden one the portal needs (keybindings.app_entry).
@@ -29,6 +29,21 @@ gi.require_version("GdkPixbuf", "2.0")
 
 
 def _load_webkit():
+    """Import the first supported WebKit namespace. Its first use may still fail."""
+    for version in ("4.1", "4.0"):
+        try:
+            gi.require_version("WebKit2", version)
+        except ValueError:
+            continue
+        try:
+            from gi.repository import WebKit2
+            return WebKit2
+        except ImportError:
+            return None
+    return None
+
+
+def webkit_is_usable(module):
     """True only if WebKit2 can actually be used, not merely imported.
 
     The two can come apart on a host whose WebKit is broken or half-installed. There
@@ -45,26 +60,8 @@ def _load_webkit():
         AppImage carried a GTK stack of its own and shadowed a library WebKit needed.
 
     So the check is a real instantiation. WebKitSettings is a plain GObject: no web
-    process, no display, nothing but the type lookup that is the thing in doubt. It is
-    deferred until something asks, because building one initialises enough of WebKit to
-    be worth avoiding in the processes that never open a window: --version, --probe's
-    caller, and the short-lived --action that every hotkey press spawns.
+    process, just the type lookup that is the thing in doubt.
     """
-    for version in ("4.1", "4.0"):
-        try:
-            gi.require_version("WebKit2", version)
-        except ValueError:
-            continue
-        try:
-            from gi.repository import WebKit2
-            return WebKit2
-        except ImportError:
-            return None
-    return None
-
-
-def webkit_is_usable(module):
-    """Does this namespace's first real use work, or only its import?"""
     try:
         module.Settings()
     except Exception:
@@ -72,7 +69,7 @@ def webkit_is_usable(module):
     return True
 
 
-_WEBKIT = _load_webkit()
+_WEBKIT = None
 _USABLE_WEBKIT = None
 
 _HAS_NOTIFY = False
@@ -84,9 +81,14 @@ except ValueError:
 
 
 def has_webkit():
-    """Whether the chat window can use WebKit. Answered once, on first ask."""
-    global _USABLE_WEBKIT
+    """Load and try WebKit once, when a view or diagnostic first needs it.
+
+    Even the namespace import can bring in graphics libraries. Leave both steps
+    out of the idle tray and the short-lived --action and --version processes.
+    """
+    global _WEBKIT, _USABLE_WEBKIT
     if _USABLE_WEBKIT is None:
+        _WEBKIT = _load_webkit()
         _USABLE_WEBKIT = _WEBKIT is not None and webkit_is_usable(_WEBKIT)
     return _USABLE_WEBKIT
 

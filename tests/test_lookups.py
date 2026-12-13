@@ -213,9 +213,8 @@ class TheAppOpensAWindowOfItsOwn(Configured):
         return Stub()
 
     def test_a_word_opens_a_dictionary_window_on_it(self):
-        from assistant import app as app_module
         opened = []
-        with mock.patch.object(app_module, "ChatWindow",
+        with mock.patch.object(chat, "ChatWindow",
                                lambda *a, **k: opened.append(k)):
             self.app().look_up_selection("dictionary", "quince")
         self.assertEqual(opened[0]["lookup_word"], "quince")
@@ -229,14 +228,24 @@ class TheAppOpensAWindowOfItsOwn(Configured):
                 self._destroyed = False
                 made.append(kwargs)
 
+            def connect(self, signal, callback):
+                if signal == "destroy":
+                    self.close = lambda: callback(self)
+
         app = self.app()
-        app._reader = Reader()
         with mock.patch.object(encyclopedia_windows, "SearchEncyclopediaWindow", Reader):
+            app.search_encyclopedia()
+            first = app._reader
             app.look_up_selection("encyclopedia", "Thirty Years' War")
         self.assertEqual(made[-1]["query"], "Thirty Years' War")
         self.assertTrue(made[-1]["search_now"])
         self.assertIs(type(app._reader), Reader)
         self.assertEqual(len(made), 2, "a new window, not the kept one")
+        second = app._reader
+        first.close()
+        self.assertIs(app._reader, second)
+        second.close()
+        self.assertIsNone(app._reader)
 
     def test_asked_again_the_kept_reader_is_given_the_clipboard(self):
         # It was only brought forward, the word copied since left out.

@@ -2072,6 +2072,32 @@ class TheMainLoopNeverWaitsForAnAttestation(unittest.TestCase):
         attesting.join(5)
         self.assertEqual(self.events, [("attesting", TEXT), ("attested", TEXT)])
 
+    def test_a_cold_client_does_not_block_the_menu_or_bypass_a_failed_import(self):
+        entered, self.release = threading.Event(), threading.Event()
+
+        def missing():
+            entered.set()
+            self.release.wait(5)
+            return False, sealed.INSTALL_HINT
+
+        session = PrivacySession(API_URL, "k", "private/first", "private/second")
+        with mock.patch.object(sealed, "_known", None), \
+                mock.patch.object(sealed, "_import_sdk", missing):
+            starting, result = self.in_thread(lambda: session.ensure("private/first"))
+            self.assertTrue(entered.wait(2))
+            choosing, outcome = self.in_thread(lambda: session.enlist("private/third"))
+            choosing.join(1)
+            self.assertFalse(choosing.is_alive(), "the model menu waited for the SDK")
+            self.assertNotIn("error", outcome)
+            self.release.set()
+            starting.join(2)
+            self.assertIsInstance(result["error"], PrivacyError)
+            self.assertIn("nothing was sent", str(result["error"]))
+            with self.assertRaisesRegex(PrivacyError, "install-private-mode"):
+                session.ensure("private/third")
+            with self.assertRaisesRegex(PrivacyError, "install-private-mode"):
+                session.enlist("private/fourth")
+
     def test_another_model_is_attested_meanwhile(self):
         session = self.session()
         attesting, _ = self.in_thread(lambda: session.ensure(TEXT))
@@ -3242,12 +3268,15 @@ class TheClientIsLookedForOffTheMainLoop(TempConfig):
         self.assertEqual(sealed.available(), (True, "tinfoil 9"))
         self.assertEqual(len(threads), 1)           # worked out once
 
-    def test_settings_opens_without_waiting_and_fills_the_line_in(self):
+    def test_only_the_privacy_page_asks_for_the_client_when_privacy_is_off(self):
         import threading
         import time
         threads = self.sdk((True, "tinfoil 9"), seconds=0.5)
         started = time.monotonic()
         dialog = self.settings()
+        self.assertEqual(threads, [])
+        self.assertTrue(dialog.save_button.get_sensitive())
+        dialog.notebook.set_current_page(2)  # Privacy
         self.assertLess(time.monotonic() - started, 0.5)
         self.assertIn("checking", dialog.e2ee_status.get_text())
         self.assertTrue(self._run_until(
@@ -3283,6 +3312,7 @@ class TheClientIsLookedForOffTheMainLoop(TempConfig):
     def test_settings_closed_before_the_answer_is_left_alone(self):
         self.sdk((True, "tinfoil 9"))
         dialog = self.settings()
+        dialog.notebook.set_current_page(2)
         dialog.destroy()
         self.assertTrue(self._run_until(lambda: sealed.known() is not None))
         self._run_until(lambda: False, timeout=1)    # the answer arrives at nothing

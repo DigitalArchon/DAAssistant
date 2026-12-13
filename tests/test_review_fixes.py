@@ -596,12 +596,35 @@ class WebKitThatImportsButDoesNotWork(unittest.TestCase):
                 mock.patch.object(gtkcompat, "_WEBKIT", self.Broken):
             self.assertIn("unusable", gtkcompat.webkit_status())
 
-    def test_nothing_loads_webkit_just_to_answer_version(self):
-        # --version and the --action a hotkey spawns import this module and must not
-        # pay for WebKit; only has_webkit() may.
-        source = (ROOT / "assistant" / "gtkcompat.py").read_text()
-        self.assertNotIn("_USABLE_WEBKIT = webkit_is_usable", source)
-        self.assertIn("_USABLE_WEBKIT = None", source)
+    def test_tray_and_shortcuts_leave_webkit_unloaded(self):
+        # Discovery already imported every window. Exercise the real import chain
+        # in a fresh interpreter, without taking the desktop's shortcuts or bus.
+        code = """
+import sys
+from unittest import mock
+from assistant import __main__, app, gtkcompat
+tray = app.Assistant.__new__(app.Assistant)
+tray.tray = tray.capture = mock.MagicMock()
+tray.hotkeys = mock.MagicMock(wanted={}, problems={})
+with mock.patch.object(app.Gtk, 'main'), mock.patch.object(app.recentguard, 'put_back'):
+    tray.run()
+tray._settings_changed_in_chats()
+tray._make_open_windows_private()
+tray._release_privacy_holds()
+assert 'gi.repository.WebKit2' not in sys.modules
+assert gtkcompat._USABLE_WEBKIT is None
+"""
+        result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=15,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_first_view_probes_the_library_once_even_when_broken(self):
+        with mock.patch.object(gtkcompat, "_WEBKIT", None), \
+                mock.patch.object(gtkcompat, "_USABLE_WEBKIT", None), \
+                mock.patch.object(gtkcompat, "_load_webkit", return_value=self.Broken) as load:
+            self.assertFalse(gtkcompat.has_webkit())
+            self.assertFalse(gtkcompat.has_webkit())
+            load.assert_called_once_with()
 
 
 class ThemeThatTheDesktopAskedForButCannotSupply(TempDir):

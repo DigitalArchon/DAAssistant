@@ -150,6 +150,20 @@ class AWebKitThatRaises(GuardCase):
 
 @unittest.skipUnless(article_view.WebKit2 is not None, "needs WebKitGTK")
 class AViewIsCountedWhileItLoads(GuardCase):
+    def test_only_live_views_keep_the_shared_context_alive(self):
+        with mock.patch.object(encscheme, "_context", None):
+            first, left = self.pane()
+            second, right = self.pane()
+            context = first.webview.get_context().weak_ref()
+            self.assertIs(second.webview.get_context(), context())
+            left.destroy()
+            self.assertIsNotNone(context())
+            self.assertIs(encscheme.context(), context())
+            right.destroy()
+            self.assertTrue(run_until(lambda: context() is None))
+            third, _holder = self.pane()
+            self.assertIs(third.webview.get_context(), encscheme.context())
+
     def test_from_when_it_is_built_to_its_first_page(self):
         pane, holder = self.pane()
         self.assertIsNotNone(pane.webview)

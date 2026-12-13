@@ -27,18 +27,23 @@ from . import hostenv
 PROGRAM = "da-assistant"
 GLib.set_prgname(PROGRAM)
 
-# WebKit's DMA-BUF renderer sets up OpenGL in this process as soon as the first WebKit
-# object is made, even a bare Settings(), and the GL driver keeps its threads for as long
-# as the process lives. With Mesa's software renderer (no GPU, or a VM) that was 17
+# No OpenGL in this process. Once a GL driver starts here it keeps its threads for as long
+# as the process lives: with Mesa's software renderer (no GPU, or a VM) that was 17
 # threads on an 8-CPU machine, all still there long after the last window had closed.
-# Without the DMA-BUF renderer, WebKit paints pages on the CPU in its web process, which
-# ends with its window. That is what it already does with NVIDIA's driver, and a chat
-# transcript needs no more. Set here, before GTK, WebKit or any thread starts, for this
-# process and its web processes only: the programs the app starts get the value they had
-# (hostenv.host_env). A value of the user's own wins, so =0 brings GPU compositing back.
-DMABUF_SWITCH = "WEBKIT_DISABLE_DMABUF_RENDERER"
-if DMABUF_SWITCH not in os.environ:
-    hostenv.set_own(DMABUF_SWITCH, "1")
+# Two things started it:
+# - WebKit's DMA-BUF renderer, as soon as the first WebKit object was made (even a bare
+#   Settings()), on X11 and Wayland alike. Without it WebKit paints pages on the CPU in its
+#   web process, which ends with its window: what it already does with NVIDIA's driver.
+# - GTK's Wayland backend, which made a GL context to draw the page into the window the
+#   first time it was shown. GDK_GL=disable has GTK draw it with cairo, as on X11.
+# A chat transcript needs no more. Set here, before GTK, WebKit or any thread starts, for
+# this process and its web processes only: the programs the app starts get the values
+# they had (hostenv.host_env). A value of the user's own wins, so
+# WEBKIT_DISABLE_DMABUF_RENDERER=0 GDK_GL= brings GPU compositing back.
+GL_SWITCHES = {"WEBKIT_DISABLE_DMABUF_RENDERER": "1", "GDK_GL": "disable"}
+for _name, _value in GL_SWITCHES.items():
+    if _name not in os.environ:
+        hostenv.set_own(_name, _value)
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")

@@ -136,19 +136,21 @@ class HostEnvironmentHandback(unittest.TestCase):
         self.assertEqual(launched, [None])
 
     def test_a_browser_opened_from_a_link_keeps_its_own_gpu_compositing(self):
-        # gtkcompat turns WebKit's DMA-BUF renderer off for the app alone: a WebKitGTK
-        # browser started from a link must not inherit that.
+        # gtkcompat turns WebKit's DMA-BUF renderer and GTK's GL off for the app alone: a
+        # WebKitGTK browser started from a link must not inherit that.
         os.environ.pop(hostenv.KEYS, None)
         launched = []
         from gi.repository import Gio
-        with mock.patch.dict(hostenv._own, {"WEBKIT_DISABLE_DMABUF_RENDERER": None},
-                             clear=True), \
-                mock.patch.dict(os.environ, {"WEBKIT_DISABLE_DMABUF_RENDERER": "1"}), \
+        with mock.patch.dict(hostenv._own, {"WEBKIT_DISABLE_DMABUF_RENDERER": None,
+                                            "GDK_GL": None}, clear=True), \
+                mock.patch.dict(os.environ, {"WEBKIT_DISABLE_DMABUF_RENDERER": "1",
+                                             "GDK_GL": "disable"}), \
                 mock.patch.object(Gio.AppInfo, "launch_default_for_uri",
                                   lambda uri, context: launched.append(context)):
             hostenv.open_uri("https://example.org/")
-        self.assertNotIn("WEBKIT_DISABLE_DMABUF_RENDERER=1",
-                         launched[0].get_environment() or [])
+        environment = launched[0].get_environment() or []
+        self.assertNotIn("WEBKIT_DISABLE_DMABUF_RENDERER=1", environment)
+        self.assertNotIn("GDK_GL=disable", environment)
 
     def test_unrelated_variables_are_passed_through(self):
         with mock.patch.dict(os.environ, {hostenv.KEYS: "LD_LIBRARY_PATH",

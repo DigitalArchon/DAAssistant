@@ -629,14 +629,16 @@ assert gtkcompat._USABLE_WEBKIT is None
 
 class NoGraphicsDriverThreadsForWebKit(unittest.TestCase):
     """WebKit's DMA-BUF renderer set up OpenGL in the app's own process when its first
-    object was made, and the driver kept its threads for the life of the process: 17 of
-    the 23 threads left once a chat window had closed, with Mesa's software renderer on
-    8 CPUs. gtkcompat switches it off before anything starts, for the app and its web
-    processes only. Each case is a fresh interpreter: gtkcompat does this on import."""
+    object was made, and GTK's Wayland backend did when a page was first drawn; the
+    driver kept its threads for the life of the process: 17 of the 23 threads left once a
+    chat window had closed, with Mesa's software renderer on 8 CPUs. gtkcompat switches
+    both off before anything starts, for the app and its web processes only. Each case is
+    a fresh interpreter: gtkcompat does this on import. (GTK's part shows only on
+    Wayland, which the suite does not run on; it was checked on the lab's desktops.)"""
 
     def run_python(self, code, **env):
         environ = {k: v for k, v in os.environ.items()
-                   if k != gtkcompat.DMABUF_SWITCH}
+                   if k not in gtkcompat.GL_SWITCHES}
         environ.update(env)
         result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=30,
                                 capture_output=True, text=True, env=environ)
@@ -648,7 +650,9 @@ class NoGraphicsDriverThreadsForWebKit(unittest.TestCase):
 import os
 from assistant import gtkcompat, hostenv
 assert os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] == "1"
-assert "WEBKIT_DISABLE_DMABUF_RENDERER" not in hostenv.host_env()
+assert os.environ["GDK_GL"] == "disable"
+children = hostenv.host_env()
+assert "WEBKIT_DISABLE_DMABUF_RENDERER" not in children and "GDK_GL" not in children
 """)
 
     def test_a_value_of_the_users_own_wins(self):
@@ -656,8 +660,9 @@ assert "WEBKIT_DISABLE_DMABUF_RENDERER" not in hostenv.host_env()
 import os
 from assistant import gtkcompat, hostenv
 assert os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] == "0"
-assert "WEBKIT_DISABLE_DMABUF_RENDERER" not in hostenv._own
-""", WEBKIT_DISABLE_DMABUF_RENDERER="0")
+assert os.environ["GDK_GL"] == ""
+assert not hostenv._own
+""", WEBKIT_DISABLE_DMABUF_RENDERER="0", GDK_GL="")
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "needs a display")
     @unittest.skipUnless(gtkcompat.has_webkit(), "needs WebKitGTK")

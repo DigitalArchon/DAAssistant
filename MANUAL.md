@@ -978,8 +978,9 @@ worth, to answer from and quote.
   once the folder has been looked at, and Settings lists them the same way. A dictionary
   that could not be read for a reason not its files' - the share gone for a moment - is
   tried again a minute later.
-- The word comes from the clipboard when it holds a word or a short phrase, and is
-  looked up at once.
+- If the clipboard holds a single word of up to 45 characters, **Look up word**
+  looks it up at once. The word stays selected in the search box so you can type
+  over it. To look up a phrase, type or paste it into the box and press Enter.
 - The lookup never leaves this machine and needs no API key. Questions about it are
   answered like any other conversation - privately in Privacy Mode - with web search
   off unless you turn it on.
@@ -1009,8 +1010,11 @@ the top of **Results**. When several are about as near, nothing is searched for 
 their place: they wait at the top of **Results**, which opens, each a search of its own
 to choose. Those words are gathered the first time a search needs them, a few seconds
 once a run, and the status line says so meanwhile. A word found only in the body of
-articles, never in a title, a heading or an opening, is not offered as a spelling. What is on the clipboard waits in the box, selected: Enter
-searches for it, typing replaces it. Flash animations open in a window of their own.
+articles, never in a title, a heading or an opening, is not offered as a spelling.
+Flash animations open in a window of their own.
+
+If you copy a name or title of up to six words, **Search Encyclopedia** selects it
+in the search box. Press Enter to search or type to replace it.
 
 Questions are optional, and only about what you choose. **☆ Ask about this** tags the
 article you are reading; tagged articles are listed above the question box, where ×
@@ -1019,8 +1023,9 @@ it - each whole, or for a very long one, the sections that best match the questi
 and nothing else you have read does. With nothing tagged, the question is not sent.
 **Hide answers** gives the reading the room.
 
-**Ask Encyclopedia** is for an answer that rests on the encyclopedia, not on
-whatever else the model learned. Each question goes through four steps:
+**Ask Encyclopedia** uses the encyclopedia as its source. If you copy a question of
+up to 25 words, it appears selected in the message box. Press Enter to send it or
+type to replace it. Each question goes through four steps.
 
 1. **Plan**: the model turns the question into what an answer would contain - names,
    terms, likely article titles - since the search matches words, not meaning.
@@ -1307,6 +1312,12 @@ again a couple of seconds on: the capture under way is let go of (the portal's r
 closed, the tool ended) and a new one begins.
 
 ### Clipboard
+
+**Look up word**, **Search Encyclopedia** and **Ask Encyclopedia** only fill their
+boxes automatically from a single line of text containing at least one letter and
+no word longer than 45 characters. They skip text that looks like a path, web
+address, email address or assignment such as `abc=123`. You can still type or paste
+directly into any of the boxes.
 
 Clipboard fallbacks, used when GTK's own clipboard read comes back empty:
 `wl-clipboard` on Wayland, `xclip` or `xsel` on X11, and Plasma's Klipper over D-Bus on

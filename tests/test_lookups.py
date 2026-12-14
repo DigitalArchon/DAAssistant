@@ -292,6 +292,23 @@ class TheAppOpensAWindowOfItsOwn(Configured):
             self.assertEqual(opened[0]["lookup_word"], wanted, copied)
 
 
+class ClipboardFilters(unittest.TestCase):
+    def test_links_addresses_and_assignments_are_left_on_the_clipboard(self):
+        from assistant.app import a_question, few_words, one_word
+        for pick in (one_word, few_words, a_question):
+            for text in ("www.example.org", "example.com", "“sub-domain.example.org”",
+                         "See www.example.org.", "john@example.org", "abc=123"):
+                with self.subTest(pick=pick.__name__, text=text):
+                    self.assertIsNone(pick(text))
+
+    def test_an_internal_line_break_is_not_a_space(self):
+        from assistant.app import a_question, few_words, one_word
+        for pick in (one_word, few_words, a_question):
+            for separator in ("\r\n", "\r", "\n", "\x85", "\u2028", "\u2029"):
+                with self.subTest(pick=pick.__name__, separator=separator):
+                    self.assertIsNone(pick("two" + separator + "lines"))
+
+
 class OneWord(unittest.TestCase):
     """What Look up word takes from the clipboard unasked: a single word, or nothing."""
 
@@ -319,6 +336,7 @@ class FewWords(unittest.TestCase):
         from assistant.app import few_words
         for text, phrase in (("Thirty Years' War", "Thirty Years' War"),
                              ("“Treaty of  Westphalia”", "Treaty of Westphalia"),
+                             ("U.S.A. today", "U.S.A. today"),
                              ("St. Petersburg", "St. Petersburg"), ("1914", None),
                              ("one two three four five six", "one two three four five six")):
             self.assertEqual(few_words(text), phrase, text)
@@ -343,6 +361,12 @@ class AQuestion(unittest.TestCase):
                 ("Où est née Marie Curie ?", "Où est née Marie Curie ?"),
                 (" ".join(["word"] * 25), " ".join(["word"] * 25))):
             self.assertEqual(a_question(text), question, text)
+
+    def test_questions_with_local_punctuation(self):
+        from assistant.app import a_question
+        for text in ("¿Quién fue Cervantes?", "من هو سقراط؟", "誰是孔子？",
+                     "孔子是谁，他生活在哪个时代？", "What is 3.14?"):
+            self.assertEqual(a_question(text), text)
 
     def test_anything_else_is_left_on_the_clipboard(self):
         from assistant.app import a_question

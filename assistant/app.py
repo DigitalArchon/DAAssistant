@@ -1,6 +1,7 @@
 """Main application: tray, action dispatch, and the operations."""
 
 import os
+import re
 import unicodedata
 
 from . import gtkcompat
@@ -33,22 +34,30 @@ LONGEST_WORD = 45
 FEW_WORDS = 6
 # What is trimmed from the ends of what the clipboard holds: quotes and brackets.
 ENCLOSING = " \"'()[]{}«»“”‘’"
+# The boundaries str.splitlines recognises. Check before split() folds them into
+# spaces, without making a list of every line on a large clipboard.
+LINE_BREAK = re.compile(r"[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+# A bare domain such as example.org. Require two letters after the dot so that
+# initials (U.S.A.) and decimals (3.14) still pass.
+BARE_DOMAIN = re.compile(r"\b[\w-]+\.[^\W\d_]{2,}\b")
 
 
 def few_words(text, most=FEW_WORDS, strip=ENCLOSING):
     """`text` as a word or a short phrase to search for, `strip` trimmed from its ends
     and its spaces made single - or None when it is not likely one: more than `most`
-    words, a line break, a / or \\ (a path or a link), no letter at all, or a "word"
+    words, a line break, a path, link, address or assignment, no letter at all, or a "word"
     longer than any English word. A paragraph copied an hour ago is not what the user
     wants searched for."""
     text = (text or "").strip()
-    if "\n" in text or "\r" in text:
+    if LINE_BREAK.search(text):
         return None
     words = text.strip(strip).split()
     if not 0 < len(words) <= most or any(len(w) > LONGEST_WORD for w in words):
         return None
     phrase = " ".join(words)
-    if "/" in phrase or "\\" in phrase or not any(c.isalpha() for c in phrase):
+    if any(c in phrase for c in "/\\@=") or BARE_DOMAIN.search(phrase):
+        return None
+    if not any(c.isalpha() for c in phrase):
         return None
     return phrase
 
@@ -56,7 +65,7 @@ def few_words(text, most=FEW_WORDS, strip=ENCLOSING):
 # The most words Ask Encyclopedia takes from the clipboard unasked, and the marks that
 # may be in them besides letters, digits and spaces: a question's punctuation.
 QUESTION_WORDS = 25
-QUESTION_MARKS = frozenset(".,;:!?'\"()-–—…‘’“”«»")
+QUESTION_MARKS = frozenset(".,;:!?'\"()-–—…‘’“”«»¿¡،؛؟。、「」『』，；：！？（）")
 
 
 def a_question(text, most=QUESTION_WORDS):
@@ -1269,10 +1278,8 @@ class Assistant:
 
     @staticmethod
     def _from_clipboard(pick):
-        """`pick(text)` of the clipboard's text - one_word or few_words - or None when
-        it holds no text. A search box filled from it unasked takes only what looks
-        like what is searched for there: a sentence, a path or a link copied for
-        something else stays where it is."""
+        """Filter clipboard text with `pick` before filling a search or message box.
+        Leave other kinds of clipboard content alone."""
         text, kind = clipboard.get_text()
         return pick(text) if kind == "text" else None
 

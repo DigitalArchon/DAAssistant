@@ -640,11 +640,13 @@ class ChatWindow(Gtk.Window):
         if autostart:
             self._start_stream()
         if lookup is not None:
+            # The search box has the keyboard, the word in it selected: if it is not
+            # the word wanted, typing replaces it - no click first.
             if lookup_word:
                 self.lookup_entry.set_text(lookup_word)
-                self._look_up(lookup_word)
-            else:
-                self.lookup_entry.grab_focus()
+                self._look_up(lookup_word, keep_focus=True)
+            self.lookup_entry.grab_focus()
+            self.lookup_entry.select_region(0, -1)
 
     # ---- for subclasses -----------------------------------------------------
 
@@ -2407,9 +2409,12 @@ class ChatWindow(Gtk.Window):
 
     # ---- dictionary lookups -----------------------------------------------
 
-    def _look_up(self, word, add=False):
+    def _look_up(self, word, add=False, keep_focus=False):
         """Look `word` up in the user's dictionaries, off the main loop: on a page of
-        its own, or with `add`, below what this page has already.
+        its own, or with `add`, below what this page has already. Found, it gives the
+        message box the keyboard, for a question about it - unless `keep_focus`, the
+        window's opening lookup of a word it was given, which leaves the search box
+        holding it, for another word typed straight over it.
 
         Stop (and Escape) end it: the window is the user's again at once, and whatever
         the lookup brings later is let go of. It was the user's again only once the
@@ -2445,9 +2450,11 @@ class ChatWindow(Gtk.Window):
                 if cancel.is_set():
                     return
                 errors.record(f"Dictionary lookup of {word!r} failed: {e!r}")
-                GLib.idle_add(self._on_looked_up, None, errors.describe(e), add, cancel)
+                GLib.idle_add(self._on_looked_up, None, errors.describe(e), add, cancel,
+                              None, keep_focus)
             else:
-                GLib.idle_add(self._on_looked_up, found, None, add, cancel, listed)
+                GLib.idle_add(self._on_looked_up, found, None, add, cancel, listed,
+                              keep_focus)
 
         threading.Thread(target=worker, daemon=True, name="da-assistant-lookup").start()
         self._watch_lookup(cancel)
@@ -2532,7 +2539,8 @@ class ChatWindow(Gtk.Window):
                     context=dictionaries.as_context(visible, LOOKUP_CONTEXT_CHARS))
         return turn
 
-    def _on_looked_up(self, found, failure, add=False, cancel=None, listed=None):
+    def _on_looked_up(self, found, failure, add=False, cancel=None, listed=None,
+                      keep_focus=False):
         if self._destroyed:
             return False
         if cancel is not None and (cancel.is_set() or cancel is not self._looking):
@@ -2563,7 +2571,8 @@ class ChatWindow(Gtk.Window):
             total = found["dictionaries"]
             self.status.set_text(f"Found in {len(found['results'])} of {total} "
                                  f"{'dictionary' if total == 1 else 'dictionaries'}")
-            self.entry.grab_focus()
+            if not keep_focus:
+                self.entry.grab_focus()
         elif found["dictionaries"]:
             self.status.set_text("No entry")
         elif found.get("unusable"):

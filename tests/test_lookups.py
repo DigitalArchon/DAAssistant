@@ -191,6 +191,7 @@ class TheAppOpensAWindowOfItsOwn(Configured):
             look_up_word = Assistant.look_up_word
             search_encyclopedia = Assistant.search_encyclopedia
             _start_privacy = Assistant._start_privacy
+            _from_clipboard = staticmethod(Assistant._from_clipboard)
 
             def __init__(stub):
                 stub.config = self.config
@@ -204,9 +205,6 @@ class TheAppOpensAWindowOfItsOwn(Configured):
 
             def _encyclopedia_ready(stub):
                 return True
-
-            def _word_from_clipboard(stub, **_kwargs):
-                return "clipboard"
 
             def notify(stub, *_args, **_kwargs):
                 pass
@@ -233,7 +231,8 @@ class TheAppOpensAWindowOfItsOwn(Configured):
                     self.close = lambda: callback(self)
 
         app = self.app()
-        with mock.patch.object(encyclopedia_windows, "SearchEncyclopediaWindow", Reader):
+        with mock.patch.object(encyclopedia_windows, "SearchEncyclopediaWindow", Reader), \
+                self.clipboard(""):
             app.search_encyclopedia()
             first = app._reader
             app.look_up_selection("encyclopedia", "Thirty Years' War")
@@ -259,8 +258,64 @@ class TheAppOpensAWindowOfItsOwn(Configured):
 
         app = self.app()
         app._reader = Reader()
-        app.search_encyclopedia()
-        self.assertEqual(offered, ["clipboard"])
+        with self.clipboard("Thirty Years' War"):
+            app.search_encyclopedia()
+        with self.clipboard("A sentence copied an hour ago, far longer than a title."):
+            app.search_encyclopedia()
+        self.assertEqual(offered, ["Thirty Years' War", None])
+
+    def clipboard(self, text):
+        from assistant import app as app_module
+        return mock.patch.object(app_module.clipboard, "get_text",
+                                 lambda: (text, "text"))
+
+    def test_the_clipboard_is_looked_up_only_when_it_holds_one_word(self):
+        for copied, wanted in (("quince", "quince"), ("“Quince.”", "Quince"),
+                               ("two words", None), ("and/or", None)):
+            opened = []
+            with self.clipboard(copied), \
+                    mock.patch.object(chat, "ChatWindow",
+                                      lambda *a, **k: opened.append(k)):
+                self.app().look_up_word()
+            self.assertEqual(opened[0]["lookup_word"], wanted, copied)
+
+
+class OneWord(unittest.TestCase):
+    """What Look up word takes from the clipboard unasked: a single word, or nothing."""
+
+    def test_a_word_is_taken_its_punctuation_trimmed(self):
+        from assistant.app import one_word
+        for text, word in (("quince", "quince"), ("  quince\n", "quince"),
+                           ("(quince),", "quince"), ("well-known", "well-known"),
+                           ("don't", "don't"), ("café", "café"), ("MP3", "MP3"),
+                           ("pneumonoultramicroscopicsilicovolcanoconiosis",
+                            "pneumonoultramicroscopicsilicovolcanoconiosis")):
+            self.assertEqual(one_word(text), word, text)
+
+    def test_anything_else_is_left_on_the_clipboard(self):
+        from assistant.app import one_word
+        for text in ("", "   ", None, "two words", "tab\there", "line\nbreak",
+                     "and/or", "C:\\Users", "https://example.com", "/home/user",
+                     "12345", "...", "x" * 46):
+            self.assertIsNone(one_word(text), repr(text))
+
+
+class FewWords(unittest.TestCase):
+    """What Search Encyclopedia takes from the clipboard unasked: a title or a name."""
+
+    def test_a_short_phrase_is_taken(self):
+        from assistant.app import few_words
+        for text, phrase in (("Thirty Years' War", "Thirty Years' War"),
+                             ("“Treaty of  Westphalia”", "Treaty of Westphalia"),
+                             ("St. Petersburg", "St. Petersburg"), ("1914", None),
+                             ("one two three four five six", "one two three four five six")):
+            self.assertEqual(few_words(text), phrase, text)
+
+    def test_a_sentence_a_path_or_a_link_is_not(self):
+        from assistant.app import few_words
+        for text in ("one two three four five six seven", "two\nlines", "and/or",
+                     "C:\\Users", "https://example.com", "x" * 46, "", None):
+            self.assertIsNone(few_words(text), repr(text))
 
 
 if __name__ == "__main__":

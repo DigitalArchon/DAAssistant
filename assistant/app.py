@@ -24,6 +24,40 @@ from .ui.tray import NO_TRAY, Tray
 # How long quitting may take: what has not ended by then is left, and the process ends.
 QUIT_SECONDS = 5
 
+# The longest word in a major English dictionary:
+# pneumonoultramicroscopicsilicovolcanoconiosis.
+LONGEST_WORD = 45
+# The most words Search Encyclopedia takes from the clipboard unasked: an article's
+# title or a name, not a sentence.
+FEW_WORDS = 6
+# What is trimmed from the ends of what the clipboard holds: quotes and brackets.
+ENCLOSING = " \"'()[]{}«»“”‘’"
+
+
+def few_words(text, most=FEW_WORDS, strip=ENCLOSING):
+    """`text` as a word or a short phrase to search for, `strip` trimmed from its ends
+    and its spaces made single - or None when it is not likely one: more than `most`
+    words, a line break, a / or \\ (a path or a link), no letter at all, or a "word"
+    longer than any English word. A paragraph copied an hour ago is not what the user
+    wants searched for."""
+    text = (text or "").strip()
+    if "\n" in text or "\r" in text:
+        return None
+    words = text.strip(strip).split()
+    if not 0 < len(words) <= most or any(len(w) > LONGEST_WORD for w in words):
+        return None
+    phrase = " ".join(words)
+    if "/" in phrase or "\\" in phrase or not any(c.isalpha() for c in phrase):
+        return None
+    return phrase
+
+
+def one_word(text):
+    """`text` as a single word to look up, its quotes, brackets and punctuation trimmed
+    from its ends - or None when it is not likely one (few_words): a space or tab
+    inside makes it two."""
+    return few_words(text, most=1, strip=ENCLOSING + ".,;:!?")
+
 
 def _open_chats():
     """Include encyclopedia readers, without loading WebKit just to check for chats."""
@@ -1132,8 +1166,9 @@ class Assistant:
         The lookup itself never leaves this machine, so it needs no API key; questions
         asked about it go to the answering model with the entries as context - privately
         in Privacy Mode, like any other conversation. The word is `word` when one was
-        right-clicked, and otherwise comes from the clipboard when it holds one, as
-        GoldenDict's clipboard scan does.
+        right-clicked, and otherwise comes from the clipboard when it holds a single
+        word (one_word), as GoldenDict's clipboard scan does. Either waits in the search
+        box, selected, once it has been looked up: typing replaces it.
         """
         if not self.config.dictionaries_dir:
             self.notify("Choose your dictionaries folder in Settings > Reference first",
@@ -1149,7 +1184,7 @@ class Assistant:
                    privacy=privacy, lookup=self.dictionaries.look_up,
                    dictionary_list=self.dictionaries.listing,
                    lookup_share=self.dictionaries.answers,
-                   lookup_word=word or self._word_from_clipboard())
+                   lookup_word=word or self._from_clipboard(one_word))
 
     def _encyclopedia_ready(self):
         if self.encyclopedia.available():
@@ -1166,7 +1201,8 @@ class Assistant:
         quoted, rather than in a window of its own each time.
 
         The clipboard waits in the search box, selected, rather than being searched for
-        at once: Enter takes it, typing replaces it. A `query` - a phrase right-clicked
+        at once: Enter takes it, typing replaces it - when it holds a few words
+        (few_words), not a paragraph, a path or a link. A `query` - a phrase right-clicked
         elsewhere - is searched for at once, in a `new_window`, which is the one kept
         from then on.
         """
@@ -1177,14 +1213,12 @@ class Assistant:
             if target is not None:
                 reader.open(target, highlight)
             else:
-                reader.offer(self._word_from_clipboard(
-                    limit=120, strip=" \"'()[]{}«»“”‘’"))
+                reader.offer(self._from_clipboard(few_words))
             return
         privacy = self._start_privacy((self._answer_role(),))
         if privacy is False:
             return
-        copied = query if query else None if target else self._word_from_clipboard(
-            limit=120, strip=" \"'()[]{}«»“”‘’")
+        copied = query if query else None if target else self._from_clipboard(few_words)
 
         def closed(window):
             # A newer reader may already have taken over. Don't keep the closed
@@ -1224,6 +1258,15 @@ class Assistant:
             return None
         word = " ".join(text.split()).strip(strip)
         return word if 0 < len(word) <= limit else None
+
+    @staticmethod
+    def _from_clipboard(pick):
+        """`pick(text)` of the clipboard's text - one_word or few_words - or None when
+        it holds no text. A search box filled from it unasked takes only what looks
+        like what is searched for there: a sentence, a path or a link copied for
+        something else stays where it is."""
+        text, kind = clipboard.get_text()
+        return pick(text) if kind == "text" else None
 
     # ---- menu items -------------------------------------------------------
 

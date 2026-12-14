@@ -2522,6 +2522,31 @@ class DictionaryWindow(unittest.TestCase):
         finally:
             window.destroy()
 
+    def test_the_word_given_waits_in_the_search_box_selected(self):
+        """Opened on a word, the window looks it up and leaves the search box with the
+        keyboard and the word selected: typing replaces it. A word looked up from there
+        gives the message box the keyboard, for a question about it."""
+        window = self._window()
+        try:
+            self.assertTrue(self._run_until(lambda: window.conversation), "no lookup")
+            self.assertIs(window.get_focus(), window.lookup_entry)
+            self.assertEqual(window.lookup_entry.get_selection_bounds(), (0, 5))
+
+            window._look_up("zib")
+            self.assertTrue(self._run_until(
+                lambda: window.conversation[0]["word"] == "zib"), "no second lookup")
+            self.assertIs(window.get_focus(), window.entry)
+        finally:
+            window.destroy()
+
+    def test_with_no_word_the_search_box_has_the_keyboard(self):
+        window = self._window(None)
+        try:
+            self.assertIs(window.get_focus(), window.lookup_entry)
+            self.assertEqual(window.lookup_entry.get_text(), "")
+        finally:
+            window.destroy()
+
     def test_a_misspelling_shows_the_word_meant_and_says_so(self):
         window = self._window("glorpp")
         try:

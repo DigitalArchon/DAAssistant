@@ -190,6 +190,7 @@ class TheAppOpensAWindowOfItsOwn(Configured):
             look_up_selection = Assistant.look_up_selection
             look_up_word = Assistant.look_up_word
             search_encyclopedia = Assistant.search_encyclopedia
+            ask_encyclopedia = Assistant.ask_encyclopedia
             _start_privacy = Assistant._start_privacy
             _from_clipboard = staticmethod(Assistant._from_clipboard)
 
@@ -264,6 +265,17 @@ class TheAppOpensAWindowOfItsOwn(Configured):
             app.search_encyclopedia()
         self.assertEqual(offered, ["Thirty Years' War", None])
 
+    def test_ask_encyclopedia_is_given_the_clipboard_only_when_it_holds_a_question(self):
+        from assistant.ui import encyclopedia_windows
+        for copied, wanted in (("Why did Rome fall?", "Why did Rome fall?"),
+                               ("See https://example.com", None)):
+            made = []
+            with self.clipboard(copied), mock.patch.object(
+                    encyclopedia_windows, "AskEncyclopediaWindow",
+                    lambda *a, **k: made.append(k)):
+                self.app().ask_encyclopedia()
+            self.assertEqual(made[0]["question"], wanted, copied)
+
     def clipboard(self, text):
         from assistant import app as app_module
         return mock.patch.object(app_module.clipboard, "get_text",
@@ -316,6 +328,28 @@ class FewWords(unittest.TestCase):
         for text in ("one two three four five six seven", "two\nlines", "and/or",
                      "C:\\Users", "https://example.com", "x" * 46, "", None):
             self.assertIsNone(few_words(text), repr(text))
+
+
+class AQuestion(unittest.TestCase):
+    """What Ask Encyclopedia takes from the clipboard unasked: a question, not code,
+    a path, a link or a paragraph. A question pasted by hand is not checked."""
+
+    def test_a_question_is_taken(self):
+        from assistant.app import a_question
+        for text, question in (
+                ("Why did the Thirty Years' War end?", "Why did the Thirty Years' War end?"),
+                ("“Who was Louis XIV’s heir — and why?”", "Who was Louis XIV’s heir — and why?"),
+                ("What did Cook (1728-1779) find; where…", "What did Cook (1728-1779) find; where…"),
+                ("Où est née Marie Curie ?", "Où est née Marie Curie ?"),
+                (" ".join(["word"] * 25), " ".join(["word"] * 25))):
+            self.assertEqual(a_question(text), question, text)
+
+    def test_anything_else_is_left_on_the_clipboard(self):
+        from assistant.app import a_question
+        for text in (" ".join(["word"] * 26), "Is x = y?", "What is user@example.com?",
+                     "and/or?", "What is #42?", "Costs $5?", "<b>bold</b>", "f(x) {}",
+                     "two\nlines", "12345?", "", None):
+            self.assertIsNone(a_question(text), repr(text))
 
 
 if __name__ == "__main__":

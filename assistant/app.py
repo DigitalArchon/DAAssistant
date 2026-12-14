@@ -1,6 +1,7 @@
 """Main application: tray, action dispatch, and the operations."""
 
 import os
+import unicodedata
 
 from . import gtkcompat
 from gi.repository import Gdk, GLib, Gtk
@@ -48,6 +49,24 @@ def few_words(text, most=FEW_WORDS, strip=ENCLOSING):
         return None
     phrase = " ".join(words)
     if "/" in phrase or "\\" in phrase or not any(c.isalpha() for c in phrase):
+        return None
+    return phrase
+
+
+# The most words Ask Encyclopedia takes from the clipboard unasked, and the marks that
+# may be in them besides letters, digits and spaces: a question's punctuation.
+QUESTION_WORDS = 25
+QUESTION_MARKS = frozenset(".,;:!?'\"()-–—…‘’“”«»")
+
+
+def a_question(text, most=QUESTION_WORDS):
+    """`text` as a question to ask, its spaces made single and the quotes around it
+    trimmed - or None when it is not likely one (few_words): more than `most` words,
+    or a mark a question has no use for - a / or \\, @, #, <, =, {, $ and the like,
+    the marks of code, a path, a link or an address."""
+    phrase = few_words(text, most=most, strip=" \"“”‘’«»")
+    if phrase is None or any(unicodedata.category(c)[0] not in "LMN" and c != " "
+                             and c not in QUESTION_MARKS for c in phrase):
         return None
     return phrase
 
@@ -1237,7 +1256,8 @@ class Assistant:
         checked and quoted - rather than from whatever else the model learned. The
         search never leaves this machine; what is sent is the question and the
         passages found, privately in Privacy Mode. A question on the clipboard waits in
-        the message box, selected."""
+        the message box, selected (a_question: 25 words at most, no marks but a
+        question's)."""
         if not self._encyclopedia_ready():
             return
         privacy = self._start_privacy((self._answer_role(),))
@@ -1245,19 +1265,7 @@ class Assistant:
             return
         from .ui.encyclopedia_windows import AskEncyclopediaWindow
         AskEncyclopediaWindow(self, self.encyclopedia, privacy=privacy,
-                              question=self._word_from_clipboard(
-                                  limit=300, strip=" \"'()[]{}«»“”‘’"))
-
-    @staticmethod
-    def _word_from_clipboard(limit=60, strip=" .,;:!?\"'()[]{}«»“”‘’"):
-        """The clipboard's text if it looks like a word or phrase to look up, else
-        None - a paragraph copied an hour ago is not what the user wants defined.
-        `strip` is what is trimmed from its ends: a question keeps its question mark."""
-        text, kind = clipboard.get_text()
-        if kind != "text" or "\n" in text.strip():
-            return None
-        word = " ".join(text.split()).strip(strip)
-        return word if 0 < len(word) <= limit else None
+                              question=self._from_clipboard(a_question))
 
     @staticmethod
     def _from_clipboard(pick):

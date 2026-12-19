@@ -1,6 +1,6 @@
 """DA Assistant - screen/clipboard queries against an OpenAI-compatible API."""
 
-__version__ = "4.8.3"
+__version__ = "4.8.4"
 APP_ID = "org.digitalarchon.DAAssistant"
 APP_NAME = "DA Assistant"
 

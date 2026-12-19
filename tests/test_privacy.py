@@ -4998,6 +4998,16 @@ class SealedOnly(TempConfig):
             client.stream("private/glm-5-3", [{"role": "user", "content": "secret"}],
                           web_search=True)
 
+    def test_both_of_nanogpts_addresses_offer_private_mode_through_their_own_relay(self):
+        """NanoGPT's own proxy defaults to api.nano-gpt.com since 0.2.33: an address there
+        was refused every private/ model, though its relay is there too (SealedLore's)."""
+        for host in ("nano-gpt.com", "api.nano-gpt.com"):
+            url = f"https://{host}/api/v1/chat/completions"
+            self.assertTrue(privacy.offers_private_mode(url), host)
+            self.assertEqual(sealed.relay_url(url), f"https://{host}/api/v1/private/tinfoil")
+        for other in ("https://nano-gpt.com.example/api/v1", "https://x.api.nano-gpt.com/api/v1"):
+            self.assertFalse(privacy.offers_private_mode(other), other)
+
     def test_a_half_typed_address_offers_no_private_mode_and_says_why(self):
         """It raised, from the Settings dialog as it was typed, once the defaults were
         private/ models: only they ask whose the address is."""

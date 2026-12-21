@@ -112,6 +112,7 @@ def probe():
     print(f"  chosen       : {len(bindings(config))} - set them in Settings > Shortcuts")
     from . import errors, ipc
     print(f"Error log      : {errors.log_path()}")
+    print(f"Telemetry      : {session.telemetry()}")
     print(f"Running already: {'yes' if ipc.is_running() else 'no'}")
 
 

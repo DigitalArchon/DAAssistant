@@ -1453,6 +1453,7 @@ class Assistant:
             f"Config file   : {self.config.config_file}",
             f"Keyring       : {self.config.keychain_error or self.config.keychain.describe()}",
             f"Error log     : {errors.log_path()}",
+            f"Telemetry     : {session.telemetry()}",
         ]
         text = "\n".join(lines)
         dialog = Gtk.Dialog(title="Diagnostics", modal=True)

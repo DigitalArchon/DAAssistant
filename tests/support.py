@@ -27,8 +27,13 @@ import shutil
 import tempfile
 
 from assistant.coredumps import no_core_dumps
+from assistant import no_telemetry as _no_telemetry
 
 no_core_dumps()
+# The app sealed its environment as it was imported (no_telemetry.seal): the user's own,
+# which user_environment() hands what the app opens for the user, is the test's, as the
+# test sets it.
+_no_telemetry._BEFORE = None
 
 if "DA_ASSISTANT_TEST_CACHE" not in os.environ:
     CACHE = tempfile.mkdtemp(prefix="da-assistant-tests-")

@@ -333,6 +333,25 @@ if bare:
              "packaging/licenses, and say in its SOURCES where it came from")
 PY
 
+# Nothing in the image exists to send telemetry: the build stops naming any distribution
+# the app's own no_telemetry.denied() refuses (OpenTelemetry's SDK and exporters, Sentry's,
+# and the rest), wherever it was installed.
+"$PY" - "$W/src/assistant/no_telemetry.py" "$W"/AppDir/usr/python/lib/python3.*/site-packages \
+    "$A/private-mode" "$A/tinfoil-v3" <<'PY'
+import importlib.metadata as md
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("no_telemetry", sys.argv[1])
+no_telemetry = sys.modules["no_telemetry"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(no_telemetry)
+names = {dist.metadata["Name"] for dist in md.distributions(path=sys.argv[2:])}
+found = no_telemetry.denied(names)
+if found:
+    sys.exit("The image would carry what exists to send telemetry: " + ", ".join(found))
+print(f"no telemetry package among {len(names)} distributions")
+PY
+
 find "$W/AppDir" -name direct_url.json -delete    # build paths
 find "$W/AppDir" -name __pycache__ -type d -prune -exec rm -rf {} +
 # Bytecode that stores the source's hash where its date would go, unchecked: Python loads it

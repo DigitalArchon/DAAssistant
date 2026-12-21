@@ -295,6 +295,15 @@ def available_tools():
     return {name: shutil.which(name) for name in KNOWN_TOOLS}
 
 
+def telemetry():
+    """What --probe and Diagnostics say of telemetry: none, and nothing that could turn
+    any on (no_telemetry.problems()), or what could."""
+    from . import no_telemetry
+    found = no_telemetry.problems()
+    return ("none sent, and nothing here can turn any on" if not found
+            else "; ".join(found))
+
+
 def summary():
     """Human-readable capability report for `--probe`."""
     st, de = session_type(), desktop()

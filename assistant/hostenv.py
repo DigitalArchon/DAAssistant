@@ -17,6 +17,14 @@ children never see them.
 
 open_uri() is the same promise for links: the browser a link opens in is a host program
 too, started with the environment it would have had anyway.
+
+And the app's own telemetry rule (no_telemetry.py) is the app's alone. Its environment is
+sealed as it starts: every switch that could turn telemetry on taken out, the off switches
+set. The programs that do the app's work - grim, spectacle, xclip, gdbus, gsettings - get
+that sealed environment (host_env()). What the app merely opens for the user - a link in
+their browser, a mail program, a folder - gets the user's own environment as it was before
+the seal (user_env()): an OTEL_ setting or a switch they made for their own software stays
+theirs.
 """
 
 import os
@@ -69,13 +77,15 @@ def original(name):
     return _own[name] if name in _own else os.environ.get(name)
 
 
-def host_env():
-    """Environment for a host binary, or None to inherit ours unchanged."""
-    keys = os.environ.get(KEYS)
-    if not keys and not _own:
+def host_env(base=None):
+    """Environment for a host binary, or None to inherit ours unchanged. `base`: the
+    environment to start from (user_env's), rather than this process's own."""
+    environ = os.environ if base is None else base
+    keys = environ.get(KEYS)
+    if base is None and not keys and not _own:
         return None
 
-    env = dict(os.environ)
+    env = dict(environ)
     for name, before in _own.items():
         if before is None:
             env.pop(name, None)
@@ -96,14 +106,22 @@ def host_env():
     return env
 
 
+def user_env():
+    """Environment for a program the app opens on the user's behalf (a link's browser, a
+    mail program, a folder): the user's own, as it was before no_telemetry.seal(), with
+    what the AppImage and the app set for themselves taken off as host_env() takes it."""
+    from . import no_telemetry
+    return host_env(no_telemetry.user_environment())
+
+
 def open_uri(uri):
     """Open `uri` with the desktop's handler for it - a link in the browser, mailto: in
-    the mail program - started with the host's environment. Raises GLib.Error when
-    nothing can open it (no mail program for mailto:, say)."""
+    the mail program - started with the user's own environment (user_env). Raises
+    GLib.Error when nothing can open it (no mail program for mailto:, say)."""
     from gi.repository import Gio
-    env = host_env()
+    env = user_env()
     context = None
-    if env is not None:
+    if env != dict(os.environ):
         context = Gio.AppLaunchContext()
         for key in set(os.environ) - set(env):
             context.unsetenv(key)

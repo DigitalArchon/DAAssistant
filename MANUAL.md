@@ -1627,6 +1627,7 @@ assistant/
   sealed.py                end-to-end encrypted Private Mode, via Tinfoil's SDK
   sdk_guard.py             holds Tinfoil's and Sigstore's fetches to https (the DA apps' copy)
   tinfoil_v3.py            runs Tinfoil's V3 verifier in a process of its own (SealedLore's copy)
+  no_telemetry.py          no telemetry, and nothing that can turn it on (the DA apps' copy)
   ethsig.py                Keccak-256 and secp256k1 recovery, for TEE signatures
   dcap.py                  Intel TDX quote verification: chain, revocation, TCB
   nras.py                  NVIDIA's GPU verdict, its signatures checked

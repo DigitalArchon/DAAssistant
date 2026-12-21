@@ -252,6 +252,15 @@ class TheTwoLocksAgree(unittest.TestCase):
         self.assertIn("pysocks", self.pins("packaging/appimage/requirements.lock"))
         self.assertIn("socksio", self.pins("packaging/private-mode.lock"))
 
+    def test_markdown_is_not_the_release_that_is_slow_on_links(self):
+        """Python-Markdown 3.11.4 takes time quadratic in the links of one paragraph: an
+        answer with 1,000 took 20 seconds to draw. A relock must not take it."""
+        with open(os.path.join(ROOT, "packaging/appimage/requirements.in"),
+                  encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"(?m)^markdown!=3\.11\.4$")
+        self.assertNotEqual(self.pins("packaging/appimage/requirements.lock")["markdown"],
+                            "3.11.4")
+
     def test_the_lock_meets_every_floor_the_in_file_sets(self):
         # A relock keeps what the lock already pins, so a floor added for an advisory
         # (certifi's root, pyasn1's and dnspython's denials of service) is only as good

@@ -1,6 +1,8 @@
 # The tools that write the locks (build-appimage.sh lock), and what they pull in, locked
 # with hashes in lock-requirements.lock, which the same run re-resolves with the others.
 # Named exactly: pip 26.2.2 is the first whose vendored certifi no longer carries emSign
-# ECC Root CA - G3 (see build.sh); move either deliberately.
+# ECC Root CA - G3 (see build.sh), and pip-tools 7.6.2 the first that works with the click
+# 8.5 this lock has (7.6.1 could record --no-index in a lock's header unasked); move either
+# deliberately.
 pip==26.2.2
-pip-tools==7.6.1
+pip-tools==7.6.2

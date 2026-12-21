@@ -1,0 +1,164 @@
+"""What every request says of the software that sends it: the app's fixed User-Agent
+(services.USER_AGENT), never the library's (python-requests/2.34, python-httpx/0.28,
+Python-urllib/3.12), and no header by which an SDK names itself or this computer
+(X-Stainless-*). The DA apps send no telemetry of any kind, and headers that describe the
+software count (the user's rule, Dec 2026).
+
+Checked on the wire: each client sends to a server on this computer, which records every
+request's headers as they arrived."""
+
+import http.server
+import json
+import os
+import sys
+import threading
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import support  # noqa: E402,F401  (the suite's own cache, before the app is imported)
+
+from assistant import netguard, proxy, sealed, services  # noqa: E402
+
+STREAM = (b'data: {"id":"c1","choices":[{"delta":{"content":"OK"}}]}\n\n'
+          b'data: {"id":"c1","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+          b"data: [DONE]\n\n")
+# Headers by which software names itself: never sent.
+DESCRIBING = ("x-stainless-", "tinfoil-sdk")
+
+
+def recording_server(test):
+    """A server on 127.0.0.1 answering every request as its path asks, each request's
+    headers recorded (lowercase names) with its method and path."""
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def _answer(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            elif self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if not size:
+                        self.rfile.readline()
+                        break
+                    self.rfile.read(size)
+                    self.rfile.readline()
+            seen.append((self.command, self.path,
+                         {name.lower(): value for name, value in self.headers.items()}))
+            if self.path.endswith("/preflight"):
+                body, kind = json.dumps({"cacheScope": "c" * 64,
+                                         "upstreamModel": "glm-5.3"}).encode(), "application/json"
+            elif self.path.endswith("/chat/completions"):
+                body, kind = STREAM, "text/event-stream"
+            elif self.path.endswith("/models"):
+                body, kind = json.dumps({"data": [{"id": "glm-5-3", "type": "chat"}]}
+                                        ).encode(), "application/json"
+            else:
+                body, kind = b'{"ok": true}', "application/json"
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("x-nanogpt-private-mode", "tinfoil")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}", seen
+
+
+class WireCase(unittest.TestCase):
+    def setUp(self):
+        self.base, self.seen = recording_server(self)
+        unproxied = {name: "" for name in proxy.VARIABLES + ("NO_PROXY", "no_proxy")}
+        patcher = mock.patch.dict(os.environ, unproxied)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def assert_plain(self, expected_requests=1):
+        """Every request recorded said only the app's fixed User-Agent."""
+        self.assertGreaterEqual(len(self.seen), expected_requests, self.seen)
+        for method, path, headers in self.seen:
+            with self.subTest(request=f"{method} {path}"):
+                self.assertEqual(headers.get("user-agent"), services.USER_AGENT)
+                self.assertFalse([name for name in headers
+                                  if name.startswith(DESCRIBING)], headers)
+
+
+class TheConstant(unittest.TestCase):
+    def test_it_names_no_library_runtime_or_version(self):
+        self.assertRegex(services.USER_AGENT, r"^[A-Za-z]+$")
+        for word in ("python", "requests", "httpx", "urllib", "linux", "x86"):
+            self.assertNotIn(word, services.USER_AGENT.lower())
+
+
+class TheSharedClients(WireCase):
+    """The modules DA Media Browser copies: Tinfoil's and nano-gpt's sealed clients (httpx,
+    their own), Tinfoil's listing and V3 document, Chutes' and Anthropic's requests."""
+
+    def verified(self):
+        return sealed.Verified(hpke_public_key="ab" * 32, enclave="inference.tinfoil.sh",
+                               hardware="AMD SEV-SNP", measurement="m", release_digest="d" * 64,
+                               release_tag="v0.0.193", latest_release="", latest_checked=False,
+                               tls_public_key="ef" * 32)
+
+    def test_tinfoils_sealed_request_listing_and_document(self):
+        import httpx
+        from assistant import tinfoil_direct
+        from assistant.tinfoil_direct import Listing, TinfoilDirectClient
+
+        listing = Listing(self.base + "/v1", session=netguard.session())
+        client = TinfoilDirectClient(
+            services.TINFOIL_BASE_URL, "tk-test", key_saved_for=services.TINFOIL_KEY_ORIGIN,
+            enclave=sealed.Enclave(self.base, verifier=lambda *_a: self.verified()),
+            transport_factory=lambda key, route: httpx.HTTPTransport(), listing=listing)
+        client.pin_for = lambda host, proof: (lambda name, info: None)    # no TLS here
+        with mock.patch.object(TinfoilDirectClient, "endpoint",
+                               self.base + "/v1/chat/completions"):
+            with client.request("glm-5-3", {"messages": [{"role": "user", "content": "hi"}]}):
+                pass
+        tinfoil_direct.fetch_document(self.base + "/.well-known/tinfoil-attestation?nonce=00",
+                                      session=netguard.session())
+        self.assertEqual([path for _method, path, _headers in self.seen],
+                         ["/v1/models", "/v1/chat/completions",
+                          "/.well-known/tinfoil-attestation?nonce=00"])
+        self.assert_plain(3)
+
+    def test_nanogpts_preflight_and_sealed_request(self):
+        import httpx
+        client = sealed.PrivateModeClient(
+            "https://nano-gpt.com/api/v1", "k",
+            enclave=sealed.Enclave(self.base + sealed.RELAY_PATH,
+                                   verifier=lambda *_a: self.verified()),
+            transport_factory=lambda key, route: httpx.HTTPTransport())
+        with client.request("private/glm-5-3", {"messages": [{"role": "user",
+                                                              "content": "hi"}]}):
+            pass
+        self.assertEqual([path for _method, path, _headers in self.seen],
+                         [sealed.RELAY_PATH + "/preflight",
+                          sealed.RELAY_PATH + "/v1/chat/completions"])
+        self.assert_plain(2)
+
+    def test_anthropics_and_chutes_requests(self):
+        from assistant import chutes
+        from assistant.anthropic import AnthropicClient
+        AnthropicClient(self.base, "sk-test", session=netguard.session()).models()
+        chutes._public_json(netguard.session(), self.base + "/v1/models", "Chutes' list")
+        self.assert_plain(2)
+
+
+if __name__ == "__main__":
+    unittest.main()

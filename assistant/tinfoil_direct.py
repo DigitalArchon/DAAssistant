@@ -197,7 +197,8 @@ def fetch_document(url, session=None):
     session = session or netguard.session()
     deadline = time.monotonic() + tinfoil_v3.FETCH_SECONDS
     try:
-        response = session.get(url, headers=tinfoil_v3.FETCH_HEADERS,
+        response = session.get(url, headers={**tinfoil_v3.FETCH_HEADERS,
+                                             "User-Agent": services.USER_AGENT},
                                timeout=DOCUMENT_TIMEOUT_SECONDS, allow_redirects=False,
                                stream=True)
         try:
@@ -417,9 +418,10 @@ class Listing:
             raise PrivacyError(insecure)
         session = self._session or netguard.session()
         try:
-            # No key, no header of ours: it is public.
+            # No key, nothing of ours but the fixed User-Agent: it is public.
             response = session.get(self.url, timeout=LISTING_TIMEOUT_SECONDS,
-                                   allow_redirects=False)
+                                   allow_redirects=False,
+                                   headers={"User-Agent": services.USER_AGENT})
             if response.status_code >= 300:
                 raise PrivacyError(f"Tinfoil's model list answered HTTP "
                                    f"{response.status_code}")
@@ -566,6 +568,7 @@ class TinfoilDirectClient:
         return {"Content-Type": "application/json",
                 "Accept-Encoding": netguard.ACCEPT_ENCODING,
                 "Accept": "text/event-stream",
+                "User-Agent": services.USER_AGENT,
                 "Authorization": f"Bearer {self.api_key}"}
 
     def _sealed_client(self, verified):
@@ -576,6 +579,7 @@ class TinfoilDirectClient:
             if self._client is not None:
                 self._client.close()
             self._client = httpx.Client(
+                headers={"User-Agent": services.USER_AGENT},
                 transport=self._transport_factory(verified.hpke_public_key, route),
                 timeout=httpx.Timeout(self.request_timeout, connect=CONNECT_TIMEOUT),
                 follow_redirects=False)

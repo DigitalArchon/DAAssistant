@@ -75,6 +75,7 @@ import requests
 
 from . import dcap, netguard, nras, safejson, services
 from .ethsig import keccak256, recover_personal
+from .tinfoil_v3 import MLKEM768_X25519, SUITE_WORDS, X25519
 
 NRAS_URL = "https://nras.attestation.nvidia.com/v3/attest/gpu"
 TIMEOUT_SECONDS = 30
@@ -552,6 +553,13 @@ class Attestation:
     # What the sealed client attested (sealed.Verified). Nothing is sealed to it until
     # the session has accepted this attestation and handed it back (_accept).
     proof: object = field(default=None, repr=False, compare=False)
+    # The suite a request is sealed with (tinfoil_v3.py: "x25519", nano-gpt's relay's,
+    # or "mlkem768-x25519", post-quantum, Tinfoil's own V3); "" for one EHBP does not
+    # seal (Chutes').
+    sealing: str = ""
+    # Until when Tinfoil's V3 attestation vouches for the key, as it says ("2026-12-26
+    # 20:19 UTC"); "" for any other.
+    holds_until: str = ""
 
     @property
     def headline(self):
@@ -559,7 +567,7 @@ class Attestation:
             # Chutes' is always partial, and says what it lacks.
             if self.shortfalls:
                 return f"End-to-end encrypted ({', '.join(self.shortfalls)})"
-            return "End-to-end encrypted"
+            return "End-to-end encrypted" + suite_suffix(self.sealing)
         # What was attested, not only that something was: RedPill's gateway is not the
         # machine that runs the model (what_was_attested). From SealedLore (Nov 11 2026).
         what = "TEE gateway attested" if self.attested == "gateway" else "TEE attested"
@@ -584,6 +592,22 @@ class Attestation:
         return found
 
 
+# How a mark or a headline names the suite a request is sealed with (tinfoil_v3.py).
+SUITE_LABELS = {MLKEM768_X25519: "post-quantum", X25519: "X25519 only"}
+
+
+def suite_suffix(*suites):
+    """" · post-quantum" when every suite named is ML-KEM-768 with X25519, " · X25519
+    only" when any is X25519 alone, and "" when none is named (a seal not EHBP's, or one
+    from before the suite was recorded)."""
+    named = {suite for suite in suites if suite}
+    if not named:
+        return ""
+    if named == {MLKEM768_X25519}:
+        return " · " + SUITE_LABELS[MLKEM768_X25519]
+    return " · " + SUITE_LABELS.get(X25519) if X25519 in named else ""
+
+
 def what_was_attested(attestation, clear=True):
     """What a TEE/ attestation that held was of, and what it leaves to someone's word,
     said plainly: in the chat window's banner and its Details, and by Settings' Check
@@ -601,6 +625,21 @@ def what_was_attested(attestation, clear=True):
         # Tinfoil's own API and Chutes' end-to-end encryption say what they attested,
         # and what is someone's word (SealedLore's design, e2ee-providers.md 1.5, 2.5).
         # nano-gpt's Private Mode, as before, nothing here: the banner says it.
+        if attestation.service == "tinfoil" and attestation.holds_until:
+            # Tinfoil's V3 attestation (tinfoil_direct.py).
+            when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(attestation.checked_at))
+            return (f"Attested: Tinfoil's router enclave at {attestation.enclave}, "
+                    f"running tinfoilsh/confidential-model-router {attestation.release}, "
+                    f"built from its public source by its release workflow (the build's "
+                    f"Sigstore record), measured by {attestation.hardware or 'its hardware'}"
+                    f": Tinfoil's V3 attestation, checked on this computer ({when} UTC), "
+                    f"holds until {attestation.holds_until}. Your text is sealed on this "
+                    f"computer to that enclave's key, "
+                    f"{SUITE_WORDS.get(attestation.sealing, attestation.sealing)}, over a "
+                    f"connection pinned to its attested TLS key. Tinfoil sees your "
+                    f"account, the model, timing, sizes and cost, never the text. That the "
+                    f"router hands your request only to attested model enclaves is the "
+                    f"router's published code, not checked by this app.")
         if attestation.service == "tinfoil":
             return (f"Attested: Tinfoil's router enclave at {attestation.enclave}, "
                     f"running tinfoilsh/confidential-model-router {attestation.release} "
@@ -747,6 +786,8 @@ class Receipt:
     doubted: bool = False
     # Who ran its model, where Settings asked (TeeUpstream, TeeClient.served_by), else None.
     upstream: object = None
+    # The suite an end-to-end encrypted request was sealed with (Attestation.sealing).
+    sealing: str = ""
 
 
 def _json(value):
@@ -2606,9 +2647,13 @@ class PrivacySession:
         stopped while its reply was checked, and one sent after it, each took the other's
         newest receipt."""
         if kind_of(model) == E2EE:
+            sealing = getattr(self.attestations.get(model), "sealing", "")
             receipt = Receipt(model, E2EE, SEALED,
                               "decrypted here; only the attested enclave could have "
-                              "sealed it")
+                              "sealed it"
+                              + (f"; sealed with {SUITE_WORDS.get(sealing, sealing)}"
+                                 if sealing else ""),
+                              sealing=sealing)
         else:
             client = self._tee.get(model)
             if client is None:
@@ -2740,8 +2785,12 @@ def receipt_badge(receipt):
     again = (" Its model is attested again before anything more is sent to it."
              if getattr(receipt, "doubted", False) else "")
     if receipt.state == SEALED:
-        return ("🔐 End-to-end encrypted", "ok",
-                f"End-to-end encrypted: {receipt.detail}. nano-gpt relayed ciphertext.")
+        # Only nano-gpt's relay passes it on; Tinfoil's own API and Chutes take it
+        # straight from this machine.
+        relayed = (" nano-gpt relayed ciphertext." if service_of(receipt.model) == "nanogpt"
+                   else "")
+        return ("🔐 End-to-end encrypted" + suite_suffix(receipt.sealing), "ok",
+                f"End-to-end encrypted: {receipt.detail}.{relayed}")
     # Who ran the model, where Settings asked and the lookup was made: beside a mark its
     # receipt held under, the only marks a name rests on (SealedLore 44e145d).
     upstream = getattr(receipt, "upstream", None)
@@ -2778,7 +2827,7 @@ _CLEAR = (" The text passed nano-gpt's servers in the clear; a private/ model is
           "end-to-end encrypted instead.")
 
 
-def sent_badge(kinds, checks=None):
+def sent_badge(kinds, checks=None, sealing=()):
     """(label, tone, tooltip[, mark]) for a question, from the kinds of model it went to
     and, once its replies are in, what their checks found: `checks`, the state of each
     TEE/ reply made from it on this request's way - a transcription, a reading, the
@@ -2789,10 +2838,16 @@ def sent_badge(kinds, checks=None):
     not shown to reach the attested enclave - nano-gpt routes each request, Chutes signs
     no replies, and a model may be served elsewhere when its provider is busy. It read
     "Sent to attested TEE" whatever its reply showed. Never "signed": that is the
-    reply's. From SealedLore (9af15c1, Nov 11 2026)."""
+    reply's. From SealedLore (9af15c1, Nov 11 2026).
+
+    `sealing`: the suites a sealed question went with (Attestation.sealing), said on its
+    mark: post-quantum only when every one of them was."""
     if kinds and all(kind == E2EE for kind in kinds):
-        return ("🔐 Sealed end-to-end", "ok",
-                "Encrypted on this machine to the attested enclave's key before sending.")
+        suites = {suite for suite in sealing if suite}
+        named = "; ".join(SUITE_WORDS.get(suite, suite) for suite in sorted(suites))
+        return ("🔐 Sealed end-to-end" + suite_suffix(*suites), "ok",
+                "Encrypted on this machine to the attested enclave's key before sending"
+                + (f", with {named}." if named else "."))
     if checks is None:
         return ("🔒 Sent to the TEE model…", "pending",
                 "Sent while its attestation held. Whether the attested enclave received "

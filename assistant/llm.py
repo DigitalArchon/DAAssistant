@@ -981,7 +981,10 @@ class LLMClient:
             client = self._direct_client(provider)
             say(f"Attesting {name}'s enclave, then sending sealed…")
             with client.request(str(model), payload) as response:
-                say(f"Receiving the sealed reply from {name}…")
+                # Which suite it was sealed with, where the client says (Tinfoil's:
+                # post-quantum, or X25519 only).
+                suite = privacy_module.suite_suffix(getattr(client, "sealing", ""))
+                say(f"Receiving the sealed reply from {name}{suite}…")
                 result = self._consume(client.lines(response), cancel, on_delta, [])
             if result is None:
                 return None

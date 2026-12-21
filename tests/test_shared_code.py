@@ -6,8 +6,9 @@ Toolkit's httpx client where this app has netguard's requests session (TRANSPORT
 one of them listed). Anything else is drift, which fails here rather than waiting for a
 review: a change is made in DA Toolkit's copy first, then carried here.
 
-sdk_guard.py is SealedLore's (providers/sdk_guard.py, which DA Toolkit's is too), and
-may differ only in its module docstring and imports.
+sdk_guard.py and tinfoil_v3.py are SealedLore's (providers/sdk_guard.py, which DA
+Toolkit's is too, and providers/tinfoil_v3.py, Tinfoil's V3 verifier's runner), and may
+differ only in their module docstring and imports.
 
 Each is skipped where the canonical copy's repository is not beside this one.
 """
@@ -87,14 +88,16 @@ class SharedFilesAreDaToolkitsCopy(unittest.TestCase):
 
 @unittest.skipUnless(SEALEDLORE.is_dir(), "SealedLore's repository is not beside this one")
 class TheGuardIsSealedLoresCopy(unittest.TestCase):
-    def test_sdk_guard_is_sealedlores_copy_line_for_line(self):
-        ours = comparable((HERE / "sdk_guard.py").read_text(encoding="utf-8"))
-        canonical = comparable((SEALEDLORE / "sdk_guard.py").read_text(encoding="utf-8"))
-        if ours != canonical:
-            diff = "\n".join(difflib.unified_diff(canonical, ours, "SealedLore",
-                                                  "DA Assistant", lineterm="", n=1))
-            self.fail(f"assistant/sdk_guard.py has drifted from SealedLore's copy: change "
-                      f"it there first, then carry it here\n{diff[:4000]}")
+    def test_sdk_guard_and_the_v3_runner_are_sealedlores_copies_line_for_line(self):
+        for name in ("sdk_guard.py", "tinfoil_v3.py"):
+            with self.subTest(name=name):
+                ours = comparable((HERE / name).read_text(encoding="utf-8"))
+                canonical = comparable((SEALEDLORE / name).read_text(encoding="utf-8"))
+                if ours != canonical:
+                    diff = "\n".join(difflib.unified_diff(canonical, ours, "SealedLore",
+                                                          "DA Assistant", lineterm="", n=1))
+                    self.fail(f"assistant/{name} has drifted from SealedLore's copy: "
+                              f"change it there first, then carry it here\n{diff[:4000]}")
 
 
 class TheComparisonForgivesOnlyWhatItSays(unittest.TestCase):

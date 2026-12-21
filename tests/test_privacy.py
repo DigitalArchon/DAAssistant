@@ -3697,7 +3697,10 @@ class Sealed(unittest.TestCase):
         self.assertEqual(seen["headers"][sealed.ENCLAVE_URL_HEADER],
                          "https://router-0.tinfoil.sh")
         self.assertEqual(session.pop_receipt().state, privacy.SEALED)
-        self.assertEqual(session.attestations[self.MODEL].headline, "End-to-end encrypted")
+        # nano-gpt's relay seals with X25519, and says so.
+        self.assertEqual(session.attestations[self.MODEL].headline,
+                         "End-to-end encrypted · X25519 only")
+        self.assertEqual(session.attestations[self.MODEL].sealing, "x25519")
 
     def test_a_private_model_written_another_way_goes_sealed_and_only_sealed(self):
         """A private conversation refused "Private/glm-5-3" as no TEE model, and
@@ -5075,6 +5078,50 @@ class SealedOnly(TempConfig):
                           if "Private/glm-5-3" in found and "not a TEE model" in found])
         listed = [{"id": "Private/glm-5-3", "vision": False}, {"id": "glm-5.3", "vision": False}]
         self.assertEqual(models.search(listed, "", private_only=True), listed[:1])
+
+
+class TheSealingSuiteIsShown(unittest.TestCase):
+    """Which suite a sealed request went with - post-quantum (Tinfoil's own API, V3) or
+    X25519 alone (nano-gpt's relay) - is on the question's mark, the reply's mark and
+    the attestation's headline, as SealedLore shows it."""
+
+    def test_the_marks_say_the_suite(self):
+        label, tone, tip = privacy.sent_badge({privacy.E2EE},
+                                              sealing={"mlkem768-x25519"})[:3]
+        self.assertEqual((label, tone), ("🔐 Sealed end-to-end · post-quantum", "ok"))
+        self.assertIn("ML-KEM-768 with X25519 (post-quantum)", tip)
+        self.assertEqual(privacy.sent_badge({privacy.E2EE}, sealing={"x25519"})[0],
+                         "🔐 Sealed end-to-end · X25519 only")
+        # Post-quantum only when every request of it was.
+        self.assertEqual(privacy.sent_badge({privacy.E2EE},
+                                            sealing={"x25519", "mlkem768-x25519"})[0],
+                         "🔐 Sealed end-to-end · X25519 only")
+        self.assertEqual(privacy.sent_badge({privacy.E2EE})[0], "🔐 Sealed end-to-end")
+
+    def test_a_reply_says_its_suite_and_only_the_relay_says_it_relayed(self):
+        direct = privacy.Receipt("Tinfoil::glm-5-3", privacy.E2EE, privacy.SEALED,
+                                 "decrypted here; sealed with ML-KEM-768 with X25519 "
+                                 "(post-quantum)", sealing="mlkem768-x25519")
+        label, _tone, tip = privacy.receipt_badge(direct)
+        self.assertEqual(label, "🔐 End-to-end encrypted · post-quantum")
+        self.assertIn("post-quantum", tip)
+        self.assertNotIn("nano-gpt", tip)
+        relayed = privacy.Receipt("private/glm-5-3", privacy.E2EE, privacy.SEALED,
+                                  "decrypted here", sealing="x25519")
+        label, _tone, tip = privacy.receipt_badge(relayed)
+        self.assertEqual(label, "🔐 End-to-end encrypted · X25519 only")
+        self.assertIn("nano-gpt relayed ciphertext", tip)
+
+    def test_the_session_files_a_sealed_reply_under_its_attestations_suite(self):
+        session = privacy.PrivacySession.__new__(privacy.PrivacySession)
+        session.attestations = {"Tinfoil::glm-5-3": privacy.Attestation(
+            model="Tinfoil::glm-5-3", kind=privacy.E2EE, sealing="mlkem768-x25519")}
+        session._lock, session._receipts, session._doubted = threading.Lock(), [], set()
+        session.strict, session._emit = False, lambda *a: None
+        receipt = session.check_reply("Tinfoil::glm-5-3", "c1")
+        self.assertEqual((receipt.state, receipt.sealing),
+                         (privacy.SEALED, "mlkem768-x25519"))
+        self.assertIn("sealed with ML-KEM-768 with X25519 (post-quantum)", receipt.detail)
 
 
 if __name__ == "__main__":

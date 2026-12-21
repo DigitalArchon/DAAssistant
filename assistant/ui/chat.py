@@ -470,6 +470,9 @@ class ChatWindow(Gtk.Window):
         self._retired_pending = None
         self._refused_retired = False       # the refusal shown is a retired model's
         self._sent_kinds = set()
+        # The suites a sealed request of this question went with (Attestation.sealing):
+        # said on its mark (sent_badge).
+        self._sent_suites = set()
         # The state of each TEE/ reply checked on this request's way - a transcription, a
         # reading, the answer: what the question's own mark is read from (sent_badge).
         self._tee_checks = []
@@ -1012,9 +1015,15 @@ class ChatWindow(Gtk.Window):
             for a in attested:
                 if a.kind == privacy_module.E2EE:
                     short = "".join(f"; {what}" for what in a.fell_short)
+                    suite = privacy_module.SUITE_WORDS.get(a.sealing, a.sealing)
+                    # Only nano-gpt's relay passes it on: Tinfoil's own API and Chutes
+                    # take it straight from this machine.
+                    relayed = (" nano-gpt relays ciphertext only."
+                               if privacy_module.service_of(a.model) == "nanogpt" else "")
                     lines.append(f"{a.model}: sealed on this machine to {a.enclave} "
                                  f"({a.hardware or 'attested hardware'}, {a.release}"
-                                 f"{short}). nano-gpt relays ciphertext only.")
+                                 f"{short}){f', with {suite}' if suite else ''}."
+                                 f"{relayed}")
                 else:
                     # What was attested first, and what that leaves to someone's word:
                     # RedPill's gateway is not the machine that runs the model.
@@ -1064,13 +1073,17 @@ class ChatWindow(Gtk.Window):
         elif event == "sent":
             kind = privacy_module.kind_of(model)
             self._sent_kinds.add(kind)
+            attested = self.privacy.attestations.get(model) if self.privacy else None
+            if kind == privacy_module.E2EE and getattr(attested, "sealing", ""):
+                self._sent_suites.add(attested.sealing)
             if self._streaming_text is not None:
                 # What is arriving, while it arrives: the answer's own badge replaces
                 # this once its signature has been checked, or its seal opened.
                 self._streaming_privacy = self._badge(privacy_module.receiving_badge(kind))
             # Sealed, said now; sent to a TEE/ model, nothing yet shows the attested
             # enclave received it: the replies' checks will (_on_stream_done).
-            self._badge_question(privacy_module.sent_badge(self._sent_kinds))
+            self._badge_question(privacy_module.sent_badge(self._sent_kinds,
+                                                           sealing=self._sent_suites))
         elif event == "receipt":
             if detail is not None and detail.kind == privacy_module.TEE:
                 self._tee_checks.append(detail.state)
@@ -2157,6 +2170,7 @@ class ChatWindow(Gtk.Window):
             # LLMClient refuses anything but the session's models, before sending.
             web_search = False
             self._sent_kinds = set()
+            self._sent_suites = set()
             self._tee_checks = []
             self._badge_question(privacy_module.pending_badge(privacy))
         else:
@@ -2986,7 +3000,8 @@ class ChatWindow(Gtk.Window):
             # page that had loaded, and the answer then took the question's place, so
             # the question and its mark were gone from the window (lab, Nov 2026).
             self._badge_question(privacy_module.sent_badge(self._sent_kinds,
-                                                           self._tee_checks))
+                                                           self._tee_checks,
+                                                           self._sent_suites))
         self.status.set_text(turn["privacy"]["label"] if turn.get("privacy") else "")
         self._after_answer(turn, payload)
 

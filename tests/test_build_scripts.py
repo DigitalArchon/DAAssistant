@@ -28,7 +28,7 @@ class TheInstallCheckTakesAnyFolder(unittest.TestCase):
 
     def check(self):
         """The check's Python, and what it is given after it, as the script has them."""
-        found = re.search(r"""if "\$PYTHON" -c '\n(.*?)' (.*?); then""", self.SCRIPT, re.S)
+        found = re.search(r"""if ! "\$PYTHON" -c '\n(.*?)' (.*?); then""", self.SCRIPT, re.S)
         self.assertIsNotNone(found, "the check is not where this test looks for it")
         return found.group(1), found.group(2)
 
@@ -64,22 +64,27 @@ class TheInstallTakesNothingFromThisMachinesPip(unittest.TestCase):
 
     SCRIPT = (ROOT / "tools" / "install-private-mode.sh").read_text()
 
-    def install(self):
+    def installs(self):
+        """Its two pip installs: Privacy Mode's client, then Tinfoil's V3 verifier."""
         joined = re.sub(r"\\\n\s*", " ", self.SCRIPT)
         found = [line.strip() for line in joined.splitlines()
                  if re.search(r"-m pip install\b", line) and not line.lstrip().startswith("#")]
-        self.assertEqual(len(found), 1, found)
-        return found[0]
+        self.assertEqual(len(found), 2, found)
+        return found
+
+    def install(self):
+        return self.installs()[0]
 
     def test_it_runs_isolated_with_no_config_file_and_by_hash(self):
-        command = self.install()
-        self.assertTrue(command.startswith('PIP_CONFIG_FILE=/dev/null "$PYTHON" -m pip '),
-                        command)
-        for option in ("--isolated", "--require-hashes", "--only-binary :all:",
-                       "--no-deps", '-r "$LOCK"'):
-            self.assertIn(option, command)
-        for option in ("--index-url", "--extra-index-url", "--trusted-host", "--find-links"):
-            self.assertNotIn(option, command)
+        for command, lock in zip(self.installs(), ('-r "$LOCK"', '-r "$V3_LOCK"')):
+            self.assertTrue(command.startswith('PIP_CONFIG_FILE=/dev/null "$PYTHON" -m pip '),
+                            command)
+            for option in ("--isolated", "--require-hashes", "--only-binary :all:",
+                           "--no-deps", lock):
+                self.assertIn(option, command)
+            for option in ("--index-url", "--extra-index-url", "--trusted-host",
+                           "--find-links"):
+                self.assertNotIn(option, command)
 
     def test_so_pip_reads_none_of_this_machines_settings(self):
         """What pip reads, asked of pip itself with the script's settings: nothing,

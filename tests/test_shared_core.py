@@ -20,7 +20,10 @@ SHARED = ("services.py", "levels.py", "chutes_e2ee.py", "chutes.py", "tinfoil_di
 # private_ai.py; streams.read_lines its netguard.lines_of; proxy.for_url its
 # netguard.env_proxy_for), or one of these shared modules themselves.
 ALLOWED_OWN = {"netguard", "safejson", "privacy", "dcap", "streams", "sealed", "proxy",
-               "services", "levels", "chutes_e2ee", "chutes"}
+               "services", "levels", "chutes_e2ee", "chutes",
+               # SealedLore's canonical module, which DA Media Browser carries too
+               # (tests/test_shared_code.py).
+               "tinfoil_v3"}
 ALLOWED_OUTSIDE = {"cryptography", "requests", "httpx", "ehbp", "tinfoil"}
 
 

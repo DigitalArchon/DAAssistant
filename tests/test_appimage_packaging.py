@@ -43,7 +43,10 @@ SUBPROCESS_SPAWN = re.compile(r"subprocess\.(run|Popen|call|check_call|check_out
 # Spawns that are not of a host binary: procs.py's own Popen, which passes on the env its
 # callers give it (each held to the rule here), and disk.py's Python of the app's own,
 # asked whether a share answers with no environment at all (isolated, -I -S).
-NOT_HOST_SPAWNS = {("assistant/procs.py", "env"), ("assistant/disk.py", "{}")}
+NOT_HOST_SPAWNS = {("assistant/procs.py", "env"), ("assistant/disk.py", "{}"),
+                   # The app's own Python, running Tinfoil's V3 verifier (tinfoil_v3.py),
+                   # given only the environment it is handed: none of this one's.
+                   ("assistant/tinfoil_v3.py", "dict(environment or {})")}
 OTHER_SPAWN = re.compile(r"os\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*)"
                          r"|GLib\.spawn\w*|Gio\.Subprocess(\.\w+)?")
 

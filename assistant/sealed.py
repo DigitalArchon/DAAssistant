@@ -37,20 +37,29 @@ no code from nano-gpt:
 
 The attestation is redone before a request once it is five minutes old (the proxy's
 figure: laptop sleep, a key rotated underneath us), counted on a clock that runs on
-while the machine sleeps (dcap.since_boot), and once more when the enclave says the
-key has changed.
+while the machine sleeps (dcap.since_boot), or sooner once the deadline the attestation
+itself names has passed (Tinfoil's V3 freshness, Verified.expires_at: tinfoil_direct.py),
+and once more when the enclave says the key has changed.
+
+This relay path attests with tinfoil 0.15's bundle, which nano-gpt's relay serves, and
+seals with X25519; Tinfoil's own API (tinfoil_direct.py) attests with Tinfoil's V3 format,
+verified by tinfoil 0.16.1 in a process of its own (tinfoil_v3.py), and seals
+post-quantum where it can. Each Verified says which suite it seals with.
 """
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
-from . import models, netguard, proxy, safejson, sdk_guard
+from . import models, netguard, proxy, safejson, sdk_guard, vendored
+from .tinfoil_v3 import SUITE_WORDS, X25519
 from .dcap import since_boot
 from .streams import LineTooLong, read_lines
 from .privacy import (E2EE, Attestation, ModelRetired, PrivacyError, is_private_mode,
@@ -152,6 +161,27 @@ class Verified:
     # The sha256 of the enclave's TLS key (its SubjectPublicKeyInfo, DER, in hex), as the
     # attestation binds it: what a direct connection pins to (tinfoil_direct.py).
     tls_public_key: str = ""
+    # The suite the key seals with (tinfoil_v3.py: "x25519", or "mlkem768-x25519",
+    # post-quantum): nano-gpt's relay's key is X25519.
+    sealing: str = X25519
+    # When the attestation stops vouching for the key, where it says (Tinfoil V3's
+    # freshness deadline, an aware datetime): reused no later, however recent.
+    expires_at: object = None
+
+
+def client_folders():
+    """The folder of Privacy Mode's own packages, outside the Python's site-packages
+    (vendored.py: the AppImage's, or tools/install-private-mode.sh's), as a list: what
+    Tinfoil's V3 verifier's process runs on, after its own folder (tinfoil_v3.verify's
+    `paths`). Empty where there is none."""
+    active = vendored.activate()
+    return [active] if active else []
+
+
+def data_home():
+    """The app's own data folder, where a source install keeps Privacy Mode's packages
+    and Tinfoil's V3 verifier beside them (tools/install-private-mode.sh)."""
+    return os.path.dirname(vendored.USER_DIR)
 
 
 def _hardware(document):
@@ -248,14 +278,12 @@ def tinfoil_verify(relay, cache_secret):
 
 def bundle_verify(bundle_url, cache_secret, base_url=None, enclave=""):
     """Attest Tinfoil's router from the attestation bundle `bundle_url` serves (network;
-    worker thread): nano-gpt's relay, or Tinfoil's own https://atc.tinfoil.sh
-    (tinfoil_direct.py). Never a router looked up by the SDK (its get_router_address
-    fetches with plain urllib, outside the guard): a bundle names its enclave.
-    `base_url`: the SDK client's own address, which it never uses here (it only
-    verifies). `enclave`: the host whose bundle to ask for (the SDK then POSTs it as
-    enclaveUrl); without one, the service's default bundle. Tinfoil's ATC hands out
-    either of its routers' bundles to a plain request, and each has a TLS key of its
-    own (SealedLore, Nov 15 2026)."""
+    worker thread): nano-gpt's relay, with tinfoil 0.15 (Tinfoil's own API is attested
+    with its V3 format instead: tinfoil_direct.py). Never a router looked up by the SDK
+    (its get_router_address fetches with plain urllib, outside the guard): a bundle names
+    its enclave. `base_url`: the SDK client's own address, which it never uses here (it
+    only verifies). `enclave`: the host whose bundle to ask for (the SDK then POSTs it as
+    enclaveUrl); without one, the service's default bundle."""
     _around_the_proxy()
     # Imported here: the SDK pulls in sigstore and the OpenAI client, which nothing else
     # needs, and the app should not pay for them at startup.
@@ -332,24 +360,28 @@ def attestation_for(model, verified, service=""):
                 else "measured by its hardware")
     detail = (f"{verified.enclave} runs {ROUTER_REPO} {release} ({currency}), {measured}; "
               f"its HPKE key sha256 "
-              f"{hashlib.sha256(verified.hpke_public_key.encode()).hexdigest()[:16]}…")
+              f"{hashlib.sha256(verified.hpke_public_key.encode()).hexdigest()[:16]}…, "
+              f"sealed with {SUITE_WORDS.get(verified.sealing, verified.sealing)}")
     return Attestation(model=model, kind=E2EE, level="full", detail=detail,
                        enclave=verified.enclave, hardware=verified.hardware,
                        release=release, latest_release=verified.latest_release,
                        release_checked=verified.latest_checked, proof=verified,
-                       service=service)
+                       service=service, sealing=verified.sealing)
 
 
 class Enclave:
     """The attested enclave one conversation seals to. Thread-safe."""
 
-    def __init__(self, relay, verifier=tinfoil_verify, clock=since_boot):
+    def __init__(self, relay, verifier=tinfoil_verify, clock=since_boot, wall=None):
         self.relay = relay
         # Ours, not nano-gpt's: see the module docstring. One per conversation, never
         # written anywhere.
         self.cache_secret = secrets.token_hex(32)
         self._verifier = verifier
         self._clock = clock
+        # The time of day, for a deadline the attestation itself names
+        # (Verified.expires_at).
+        self._wall = wall or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
         self._verified = None
         self._at = 0.0
@@ -369,6 +401,9 @@ class Enclave:
     def _current(self):
         fresh = (self._verified is not None
                  and 0 <= self._clock() - self._at < MAX_AGE_SECONDS)
+        expires = getattr(self._verified, "expires_at", None)
+        if fresh and expires is not None:
+            fresh = self._wall() < expires
         if not fresh:
             self._verified = None
             try:

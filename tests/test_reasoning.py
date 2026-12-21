@@ -184,6 +184,31 @@ class WhatIsSent(CatalogueCase):
                                   "private/gemma4-31b", "gemma-4-31b")
         self.assertFalse(gemma["chat_template_kwargs"]["enable_thinking"])
 
+    def test_deepseek_v4_1_flash_1214_takes_high_and_max_as_they_are(self):
+        """Proxy 0.2.35 (normalizeDeepSeekV4ReasoningEffort): for upstream
+        deepseek-v4-1-flash-1214 alone, an exact comparison, with thinking on, the template
+        effort high stays high and max stays max; the other DeepSeek V4.1 models still
+        take xhigh for both. Thinking is on here only for a :thinking id, which this model
+        has none of today: the rule is kept so the shaping matches the proxy if one
+        comes."""
+        def effort(model, upstream, asked):
+            body = sealed.shape_body({"messages": [], "reasoning": {"effort": asked}},
+                                     model, upstream)
+            self.assertNotIn("reasoning_effort", body)
+            return body["chat_template_kwargs"].get("reasoning_effort")
+
+        new = ("private/deepseek-v4-1-flash-1214:thinking", "deepseek-v4-1-flash-1214")
+        for asked, sent in (("high", "high"), ("max", "max"), ("xhigh", "xhigh"),
+                            ("medium", "high"), ("low", "low"), ("minimal", "low")):
+            with self.subTest(asked=asked):
+                self.assertEqual(effort(*new, asked), sent)
+        old = ("private/deepseek-v4-1-flash:thinking", "deepseek-v4-1-flash")
+        for asked in ("high", "max"):
+            self.assertEqual(effort(*old, asked), "xhigh")
+        # Thinking off: no template effort, as before.
+        self.assertIsNone(effort("private/deepseek-v4-1-flash-1214",
+                                 "deepseek-v4-1-flash-1214", "max"))
+
 
 class FakeResponse:
     status_code = 200

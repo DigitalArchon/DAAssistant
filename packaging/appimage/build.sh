@@ -162,6 +162,71 @@ if apart:
              + "; ".join(apart))
 PY
 done
+# Tinfoil's V3 verifier, which Tinfoil's own API is attested with: tinfoil 0.16.1 alone,
+# by hash from packaging/tinfoil-v3.lock, in a folder of its own beside the client's,
+# where AppRun points the app (DA_ASSISTANT_TINFOIL_V3). It cannot share a process with
+# the tinfoil 0.15.0 nano-gpt's relay needs (above): its verifier runs in a process of
+# its own on private-mode/'s packages (assistant/tinfoil_v3.py).
+T="$A/tinfoil-v3"
+"$PY" -m pip install -q --no-compile --no-deps --require-hashes --only-binary :all: \
+    --target "$T" -r "$W/src/packaging/tinfoil-v3.lock"
+rm -rf "$T/bin"
+# The build stops unless that folder holds tinfoil 0.16.1 and nothing else, and what it
+# asks for is in private-mode/ (or the image's own site-packages) at a version it takes.
+"$V/python" - "$T" "$A/private-mode" "$W"/AppDir/usr/python/lib/python3.*/site-packages <<'PY'
+import importlib.metadata as md
+import pathlib
+import re
+import sys
+
+from packaging.requirements import Requirement
+
+folder, packages = pathlib.Path(sys.argv[1]), sys.argv[2:]
+held = sorted(p.name for p in folder.iterdir())
+if held != ["tinfoil", "tinfoil-0.16.1.dist-info"]:
+    sys.exit(f"the V3 verifier's folder holds {held}, not tinfoil 0.16.1 alone")
+have = {}
+for path in reversed(packages):     # private-mode/ ahead of site-packages, as at run time
+    for dist in md.distributions(path=[path]):
+        have[re.sub(r"[-_.]+", "-", dist.metadata["Name"]).lower()] = dist.version
+(dist,) = md.distributions(path=[str(folder)])
+for text in dist.requires or []:
+    wanted = Requirement(text)
+    if wanted.marker and not wanted.marker.evaluate({"extra": ""}):
+        continue
+    name = re.sub(r"[-_.]+", "-", wanted.name).lower()
+    if name not in have or not wanted.specifier.contains(have[name], prereleases=True):
+        sys.exit(f"tinfoil 0.16.1 needs {wanted}; the image has {name} {have.get(name)}")
+print("tinfoil 0.16.1 alone, what it asks for in the image")
+PY
+# And it runs as the app runs it: the image's own Python, the app's own runner, the
+# folder above and private-mode/ after it, verifying the recorded V3 document as of when
+# it was received; its post-quantum key loads with the bundled cryptography; and the
+# client's own tinfoil is still the relay's 0.15.0. (What it compiles here is removed
+# with every other __pycache__ below, before the image's bytecode is made.)
+"$PY" -I -B - "$A" "$T" "$W/src/tests/data/tinfoil" <<'PY'
+import datetime as dt
+import importlib.metadata as md
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from assistant import sealed, tinfoil_v3  # noqa: E402
+
+folder, data = sys.argv[2], pathlib.Path(sys.argv[3])
+record = json.loads((data / "v3_capture.json").read_text(encoding="utf-8"))
+facts = tinfoil_v3.verify((data / "v3_document.json").read_bytes(),
+                          bytes.fromhex(record["nonce"]), folder,
+                          paths=sealed.client_folders(),
+                          at=dt.datetime.fromisoformat(record["received_at"]))
+key, suite = tinfoil_v3.sealing_key(facts)
+if suite != tinfoil_v3.MLKEM768_X25519:
+    sys.exit(f"the recorded document's key seals with {suite}, not post-quantum")
+if md.version("tinfoil") != "0.15.0":
+    sys.exit(f"the client's own tinfoil is {md.version('tinfoil')}, not the relay's 0.15.0")
+print(f"V3 verifier: {facts.code_tag} on {facts.hardware}, sealed {suite}")
+PY
 # Ruffle, for the encyclopedia DVD's Flash animations; checked against packaging/ruffle.lock
 "$W/src/tools/install-ruffle.sh" --to "$A/ruffle" >/dev/null
 "$PY" -m pip uninstall -q -y pip                  # nothing is installed at run time
@@ -251,7 +316,7 @@ done
 } > "$D/fallbacks/SOURCES"
 # Every Python package in the image carries its licence: in its dist-info, or, where its
 # wheel has none, in a folder of its name above.
-"$PY" - "$D" "$W"/AppDir/usr/python/lib/python3.*/site-packages "$A/private-mode" <<'PY'
+"$PY" - "$D" "$W"/AppDir/usr/python/lib/python3.*/site-packages "$A/private-mode" "$A/tinfoil-v3" <<'PY'
 import pathlib, re, sys
 
 licenses, folders = pathlib.Path(sys.argv[1]), sys.argv[2:]

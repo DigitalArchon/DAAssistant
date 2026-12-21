@@ -11,6 +11,7 @@ release from its commit and get the same file, byte for byte.
 | Every Python package, pinned with hashes | The Secret Service keyring (GNOME Keyring, KWallet), for the API key |
 | PyGObject and pycairo, built from pinned sources | Screenshot and clipboard tools (`grim`, `spectacle`, `xclip`, ...) |
 | Privacy Mode's end-to-end encryption client (`private-mode.lock`) | Certificate authorities (AppRun points `SSL_CERT_FILE` at the system's) |
+| Tinfoil's V3 verifier, tinfoil 0.16.1 alone, in a folder of its own (`tinfoil-v3.lock`) | |
 | Ruffle, for the encyclopedia DVD's animations (`ruffle.lock`) | |
 | Fallbacks, used only where the system lacks them: `libgirepository-2.0`, GTK's typelibs and the ones they refer to, the Ayatana tray indicator, libnotify | |
 
@@ -82,11 +83,22 @@ verified on every build.
 | meson, meson-python, ninja, setuptools (with hashes) | `appimage/build-requirements.lock` |
 | pip and pip-tools, which write the locks above, and what they run on (with hashes) | `appimage/lock-requirements.lock`, from `lock-requirements.in` |
 | Privacy Mode's client (wheels, with hashes) | `private-mode.lock`, by `lock-private-mode.sh`, resolved against `requirements.lock` |
+| Tinfoil's V3 verifier, tinfoil 0.16.1 alone (with hashes) | `tinfoil-v3.lock`, by `lock-private-mode.sh`, without its requirements |
 | Ruffle (npm tarball, SHA-512) | `ruffle.lock` |
 | The fallback libraries and typelibs | the apt snapshot in `appimage/pins.sh` |
 | The licence texts of the Python build, the runtime and tinfoil-ehbp | `licenses/`, each with its archive and checksum in `licenses/SOURCES` |
 
 Changing any of these changes the AppImage, which is the point: an update is a reviewed commit.
+
+Tinfoil's V3 verifier, which Tinfoil's own API is attested with, is tinfoil 0.16.1, and
+cannot share a process with the tinfoil 0.15.0 nano-gpt's relay still needs: it is
+installed alone in `usr/lib/da-assistant/tinfoil-v3`, which AppRun names in
+`DA_ASSISTANT_TINFOIL_V3`, and the app runs its verifier in a process of its own on the
+client's packages (`assistant/tinfoil_v3.py`). The build stops unless that folder holds
+tinfoil 0.16.1 and nothing else, the image meets what it asks for, and the image's own
+Python verifies a recorded V3 document with it (`tests/data/tinfoil/`), its key loading
+post-quantum with the bundled cryptography, the client's own tinfoil still 0.15.0. Its
+licence (Apache-2.0) is in its `dist-info`, as every other package's.
 
 The Privacy Mode client is installed in a directory of its own, ahead of the app's
 `site-packages` on the path (`assistant/vendored.py`), so where both have a package its copy

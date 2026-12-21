@@ -580,7 +580,8 @@ class ReproducibleBuild(unittest.TestCase):
             self.assertIn("--require-hashes", line, line)
         locks = {re.search(r'-r "([^"]+)"', line)[1] for line in installs}
         self.assertLessEqual({"$P/build-requirements.lock", "$P/requirements.lock",
-                              "$W/src/packaging/private-mode.lock"}, locks)
+                              "$W/src/packaging/private-mode.lock",
+                              "$W/src/packaging/tinfoil-v3.lock"}, locks)
         self.assertIn("--only-binary :all: -r \"$P/requirements.lock\"", self.build)
 
     def test_nothing_is_installed_but_from_a_lock_or_built_here(self):
@@ -686,6 +687,48 @@ class ReproducibleBuild(unittest.TestCase):
         subprocess.run(["bash", "-c", f"set -euo pipefail\n{loop}"], check=True,
                        env={"PATH": os.environ.get("PATH", ""), "W": w})
         self.assertEqual(sorted(os.listdir(bin_dir)), ["pydoc3.12", "python3", "python3.12"])
+
+
+class TheImageCarriesTinfoilsV3Verifier(unittest.TestCase):
+    """tinfoil 0.16.1 alone, by hash, in usr/lib/da-assistant/tinfoil-v3, named by AppRun;
+    the build stops unless it holds that and nothing else, the image meets what it asks
+    for, and the image's own Python verifies the recorded V3 document with it as the app
+    runs it, its key loading post-quantum, the client's own tinfoil still the relay's."""
+
+    def setUp(self):
+        self.build = (PACKAGING / "build.sh").read_text()
+        self.apprun = APPRUN.read_text()
+
+    def test_it_is_installed_alone_by_hash_beside_the_client(self):
+        self.assertIn('T="$A/tinfoil-v3"', self.build)
+        self.assertRegex(re.sub(r"\\\n\s*", " ", self.build),
+                         r'pip install -q --no-compile --no-deps --require-hashes '
+                         r'--only-binary :all:\s+--target "\$T" -r '
+                         r'"\$W/src/packaging/tinfoil-v3.lock"')
+        self.assertIn('not tinfoil 0.16.1 alone', self.build)
+        self.assertIn("tinfoil 0.16.1 needs {wanted}; the image has", self.build)
+
+    def test_the_build_verifies_the_recorded_document_as_the_app_would(self):
+        check = self.build[self.build.index('"$PY" -I -B - "$A" "$T"'):]
+        check = check[:check.index("\nPY\n")]
+        for words in ("tinfoil_v3.verify(", "paths=sealed.client_folders()",
+                      "at=dt.datetime.fromisoformat(record[\"received_at\"])",
+                      "tinfoil_v3.sealing_key(facts)",
+                      "suite != tinfoil_v3.MLKEM768_X25519",
+                      'md.version("tinfoil") != "0.15.0"'):
+            self.assertIn(words, check)
+        # Before the image's bytecode is made, which removes what this compiled.
+        self.assertLess(self.build.index('"$PY" -I -B - "$A" "$T"'),
+                        self.build.index("-name __pycache__ -type d -prune"))
+        # Its licence is checked with every other package's.
+        self.assertIn('"$A/private-mode" "$A/tinfoil-v3" <<\'PY\'', self.build)
+
+    def test_apprun_names_it_and_hands_children_back_what_they_had(self):
+        from assistant import tinfoil_direct
+        self.assertIn(f'export {tinfoil_direct.FOLDER_VARIABLE}='
+                      f'"$HERE/usr/lib/da-assistant/tinfoil-v3"', self.apprun)
+        keys = re.search(r'export APPIMAGE_HOST_ENV_KEYS="([^"]*)"', self.apprun)[1].split()
+        self.assertIn(tinfoil_direct.FOLDER_VARIABLE, keys)
 
 
 class TheImageCarriesEveryLicence(unittest.TestCase):

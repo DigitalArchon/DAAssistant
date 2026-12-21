@@ -78,7 +78,9 @@ published; [packaging/README.md](packaging/README.md) says how.
 
 ### From source
 
-Python 3.10+, GTK 3, and:
+Python 3.10+, GTK 3, and the packages below. End-to-end encrypted models need Python
+3.11 or newer for their client (`tools/install-private-mode.sh`, below; its lock is
+made for 3.12).
 
 **Debian / Ubuntu / Linux Mint**
 ```bash

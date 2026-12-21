@@ -39,3 +39,11 @@ dnspython>=2.9.2
 # a Brotli loop (GHSA-rhw4-jf8v-p749, GHSA-8qhf-47q9-4g2j, GHSA-3964-798m-7ccq,
 # GHSA-c576-wqhc-7pm8; Dec 2026). certifi 2026.11.20 is the CA bundle of Dec 2026.
 urllib3>=2.8.1
+# httpx2, openai's transport, which tinfoil 0.15 imports for client classes this app does
+# not use (its own requests go through httpx): 2.18.0 fixes a Proxy-Authorization header
+# kept on a redirect to another origin, iter_lines() buffering a line without limit and
+# quadratic WebSocket reassembly (GHSA-5r6f-m46c-mphm, GHSA-9333-m6rv-gmq9,
+# GHSA-3w8q-h8jv-vvhw; on the project's own repository, Dec 2026). httpx2 pins its
+# httpcore2, which is floored with it.
+httpx2>=2.18.0
+httpcore2>=2.18.0

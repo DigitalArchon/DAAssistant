@@ -292,6 +292,9 @@ class TheTwoLocksAgree(unittest.TestCase):
             floors = re.findall(r"^([A-Za-z0-9_.-]+)>=([0-9.]+)$", f.read(), re.M)
         self.assertIn(("pyasn1", "0.6.5"), floors)
         self.assertIn(("dnspython", "2.9.2"), floors)
+        # Advisories published on the projects' own repositories (Dec 2026).
+        self.assertIn(("httpx2", "2.18.0"), floors)
+        self.assertIn(("httpcore2", "2.18.0"), floors)
         for name, floor in floors:
             locked = private[re.sub(r"[-_.]+", "-", name).lower()]
             self.assertGreaterEqual(version(locked), version(floor), f"{name}=={locked}")

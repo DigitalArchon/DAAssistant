@@ -39,6 +39,8 @@ import re
 import time
 from urllib.parse import urljoin, urlparse
 
+from . import services
+
 try:
     from requests.exceptions import ContentDecodingError as _Undecodable
     from requests.exceptions import InvalidURL as _InvalidURL
@@ -431,6 +433,9 @@ def session(follow=False):
         def __init__(self):
             super().__init__()
             self.headers["Accept-Encoding"] = ACCEPT_ENCODING
+            # The app's fixed User-Agent, never requests' own (python-requests/<version>):
+            # no telemetry, the headers that describe the software included.
+            self.headers["User-Agent"] = services.USER_AGENT
 
         def get_redirect_target(self, response):
             target = super().get_redirect_target(response)

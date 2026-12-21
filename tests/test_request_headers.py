@@ -160,5 +160,61 @@ class TheSharedClients(WireCase):
         self.assert_plain(2)
 
 
+class TheAppsOwnClients(WireCase):
+    """netguard's sessions, which every other request of the app's goes through: the
+    model lists, the chat (OpenAI-compatible, OpenRouter, Ollama), the web search,
+    Intel's, NVIDIA's and nano-gpt's TEE checks, RedPill's records."""
+
+    def test_netguards_sessions(self):
+        for follow in (False, True):
+            with netguard.session(follow=follow) as session:
+                session.get(self.base + "/v1/models", timeout=10)
+                session.post(self.base + "/v1/chat/completions", data=b"{}", timeout=10,
+                             headers={"Authorization": "Bearer k"})
+        self.assert_plain(4)
+
+    def test_the_chat_and_its_model_list(self):
+        from assistant.config import Config
+        from assistant.llm import LLMClient
+
+        client = LLMClient(Config(os.path.join(support.CACHE, "headers-config.json")))
+        client.session.get(self.base + "/v1/models", timeout=10)
+        response = client.session.post(self.base + "/v1/chat/completions", json={},
+                                       timeout=10)
+        response.close()
+        self.assert_plain(2)
+
+    def test_no_request_is_made_but_through_these(self):
+        """No module of the app's opens a URL with another client: urllib, http.client,
+        urllib3, a bare requests or httpx client, each with its own User-Agent."""
+        import ast
+        from pathlib import Path
+
+        root = Path(netguard.__file__).resolve().parent
+        built = {"httpx.Client": [], "httpx.AsyncClient": [], "requests.Session": []}
+        for path in sorted(root.rglob("*.py")):
+            where = path.relative_to(root).as_posix()
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = ast.unparse(node.func)
+                self.assertNotRegex(
+                    name, r"(urllib\.request\.(urlopen|build_opener|Request)|"
+                          r"http\.client\.HTTPS?Connection|urllib3\.(PoolManager|request)|"
+                          r"requests\.(get|post|put|delete|request|head))$",
+                    f"{where}:{node.lineno} opens a URL around the app's clients")
+                if name in built:
+                    keywords = {keyword.arg for keyword in node.keywords}
+                    built[name].append((where, "headers" in keywords))
+        # requests sessions only in netguard (which sets the User-Agent), httpx clients only
+        # in the sealed clients, each given the app's headers.
+        self.assertEqual({where for where, _ in built["requests.Session"]}, set())
+        self.assertEqual(built["httpx.AsyncClient"], [])
+        self.assertEqual({where for where, _ in built["httpx.Client"]},
+                         {"sealed.py", "tinfoil_direct.py"})
+        self.assertTrue(all(given for _where, given in built["httpx.Client"]),
+                        built["httpx.Client"])
+
+
 if __name__ == "__main__":
     unittest.main()

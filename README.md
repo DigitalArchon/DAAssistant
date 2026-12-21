@@ -115,8 +115,9 @@ selecting screen regions.
 For a SOCKS proxy, add PySocks and socksio: `python3-socks python3-socksio`
 (Debian, Ubuntu, Mint), `python3-pysocks python3-socksio` (Fedora), `python-pysocks
 python-socksio` (Arch). Privacy Mode's default models are end-to-end encrypted, which
-needs Tinfoil's client: the AppImage carries it, and from source
-`tools/install-private-mode.sh` installs it, pinned by hash. The manual has the details:
+needs Tinfoil's client, and Tinfoil's own API its V3 verifier too: the AppImage carries
+both, and from source `tools/install-private-mode.sh` installs both, pinned by hash (run
+it again after updating). The manual has the details:
 [What it uses from the system](MANUAL.md#what-it-uses-from-the-system).
 
 ## First run

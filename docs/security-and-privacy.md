@@ -21,8 +21,9 @@ What leaves this computer:
   the search with a search provider.
 - **The providers' model lists are fetched**, with the provider's key where it takes one.
 - **In Privacy Mode, attestation requests**, to nano-gpt and to the services that vouch
-  for the hardware: Intel and NVIDIA, and for end-to-end encrypted models Tinfoil's and
-  Sigstore's servers. None of them is sent anything you wrote.
+  for the hardware: Intel and NVIDIA, and for nano-gpt's end-to-end encrypted models
+  Tinfoil's and Sigstore's servers; for Tinfoil's own API, to Tinfoil's API alone. None
+  of them is sent anything you wrote.
 - **Only with Name the provider behind each TEE reply on**: the id of a reply's session,
   to RedPill (`api.redpill.ai`).
 
@@ -56,12 +57,12 @@ plain http, and only on this machine, on your local network or as a Tor onion se
 | Chutes, ordinary models (`llm.chutes.ai`, or `claude.chutes.ai` speaking Anthropic's API) | When you send to one of its models that is not `-TEE` | The conversation, in the clear, and Chutes' key | Any other key |
 | Chutes' model list (`llm.chutes.ai/v1/models`) | As other model lists | Nothing: it is public, fetched with no key | Anything of yours |
 | Chutes' end-to-end encryption (`api.chutes.ai`) for its `-TEE` models (preliminary) | Before each message: its instances (`/e2e/instances`, with the key), their evidence for a random nonce of ours (`/chutes/…/evidence` without the key, or one instance's with it), its published measurements (no key); then the message (`/e2e/invoke`) | The message sealed to one attested instance's key; in the clear beside it, Chutes' key, the model's chute and instance, a single-use nonce. Chutes sees your account, the model, the timing, the sizes and the cost; the instance's operator, ciphertext | The text |
-| Tinfoil (`inference.tinfoil.sh`, `atc.tinfoil.sh`) (preliminary) | Before a message once the attestation is five minutes old (`atc.tinfoil.sh`, no key), the model list (no key), and each message | The message sealed end to end to the attested router, over a connection pinned to its attested TLS key, with Tinfoil's key. Tinfoil sees your account, the model, the timing, the sizes and the cost | The text: only the attested enclave can open it |
+| Tinfoil's own API (`inference.tinfoil.sh` alone) (preliminary) | Its V3 attestation document, for a random nonce of ours (no key), before a message once the attestation is five minutes old or past the deadline the document names; the model list (no key); and each message | The message sealed end to end to the attested router - post-quantum, with ML-KEM-768 and X25519 - over a connection pinned to its attested TLS key, with Tinfoil's key. Tinfoil sees your account, the model, the timing, the sizes and the cost | The text: only the attested enclave can open it. Nothing is fetched from GitHub, AMD, Intel or Tinfoil's other services for it: the document carries what it is checked against |
 | NanoGPT's web search (`/api/web`) | When a request has **Search the web** ticked | The search query, the search provider chosen, and NanoGPT's key. The query is written by your text model, which is sent the turn to write it from, or, with **Let the model write the search query** off, taken from your message | The rest of the conversation. NanoGPT passes the query to the search provider (Perplexity by default; Linkup, which keeps nothing, for an account that requires zero data retention) |
 | The providers' model lists | At start-up when a list is over six hours old, after Settings are saved, from **Browse…**, and before a request to a provider with no list yet | The provider's key where it takes one (NanoGPT, OpenRouter, your endpoint's) | Anything of yours. nano-gpt's list of end-to-end encrypted models is public, and fetched with no key |
 | nano-gpt's TEE checks (Privacy Mode, `TEE/` models) | Before the first message to a model, and before a message once its attestation is 15 minutes old; on **Check attestation**; after each reply | For an attestation, the model's name and a random nonce; for a reply's check, its id or receipt id, and the route its headers named. NanoGPT's key | Your messages: those go with the request itself |
 | nano-gpt's Private Mode relay (Privacy Mode, `private/` models) | Before each message (a preflight that names the model), and with it | The message sealed end to end; nano-gpt sees your account, the model, the timing, the sizes and the cost | The text: only the attested enclave can open it |
-| Intel (`api.trustedservices.intel.com`, `certificates.trustedservices.intel.com`) | When a TEE/ enclave is attested, and by Tinfoil's client for an Intel TDX one | Which platform the quote comes from, to fetch Intel's signed TCB information, revocation lists and quoting enclave identity | No key, nothing you wrote |
+| Intel (`api.trustedservices.intel.com`, `certificates.trustedservices.intel.com`) | When a TEE/ enclave is attested, and by Tinfoil's client for an Intel TDX one behind nano-gpt's relay | Which platform the quote comes from, to fetch Intel's signed TCB information, revocation lists and quoting enclave identity | No key, nothing you wrote |
 | NVIDIA (`nras.attestation.nvidia.com`) | When a TEE/ enclave with GPUs is attested | The GPU evidence nano-gpt relayed, with the app's own nonce; and a request for NVIDIA's public keys | No key, nothing you wrote |
 | Tinfoil (`github-proxy.tinfoil.sh`, `kds-proxy.tinfoil.sh`) and Sigstore (`tuf-repo-cdn.sigstore.dev`) | When a `private/` enclave is attested: before its first message, before a message once its attestation is five minutes old, and on **Check attestation** | Requests for the router's release and its Sigstore record, for AMD's certificate for the enclave's processor, and for Sigstore's trust root | No key, nothing you wrote. The enclave's own report comes through nano-gpt's relay |
 | RedPill (`api.redpill.ai`) | Only with **Name the provider behind each TEE reply** on (Settings > Privacy, off by default), after a TEE/ reply whose signed receipt holds, at most once a session | The session's id, which the receipt names | Your messages and any key. It goes directly, not through nano-gpt: RedPill sees this computer's internet address (or your proxy's) and that one of its models was used around then. See [Naming the provider](#naming-the-provider-behind-a-tee-reply) |
@@ -201,16 +202,33 @@ there.
 
 Every model on it is sealed on this computer to Tinfoil's router enclave
 (`tinfoilsh/confidential-model-router`). Before anything is sent, the router is attested
-from Tinfoil's attestation service (`atc.tinfoil.sh`), with Tinfoil's own client as for
-`private/` models, never by its own router lookup: the hardware report against AMD's or
-Intel's roots, the release against Sigstore's record, and the enclave's certificate must
-be for `inference.tinfoil.sh`, the address the key is for, and name a TLS key. The whole
-attestation is given three minutes. Every request then goes over a connection whose TLS
-key must be that attested key, checked as the connection is made and before a byte of
-the request is written, through a proxy too; any other key sends nothing and attests
-again. Only a successful reply that came back sealed is opened. The model list is the
-one request sent unsealed, and it carries no key. The prompt cache's secret is the app's
-own, random and kept in memory only. What is not checked here: that the router passes a
+with Tinfoil's V3 attestation format, which its routers alone accept from January 2027:
+the app fetches the attestation document from `inference.tinfoil.sh` itself - the
+address the key is for - for a fresh random nonce, through its own connection (https
+only, no redirect followed, 4 MB and a minute at most, no key), and checks it on this
+computer with tinfoil 0.16.1 in a process of its own: the hardware report (AMD SEV-SNP or
+Intel TDX) against the vendor's roots, the release against its Sigstore record, pinned
+to the router's repository, and the document bound to our nonce, naming a TLS key and
+the keys to seal to. The document carries the certificates and records it is checked
+against, so nothing else is contacted for it: not GitHub, AMD, Intel, Sigstore or
+Tinfoil's other services. Its release is the one that record names; whether it is
+Tinfoil's latest is not looked up on this path. The whole attestation is given three
+minutes, the check itself 30 seconds. Without the verifier (from source,
+`tools/install-private-mode.sh` installs it) nothing is sent, and nothing falls back to
+the older attestation.
+
+Every request is sealed with ML-KEM-768 and X25519 (post-quantum) to the key the document
+offers for it, or, only where this computer's cryptography library has no ML-KEM, to its
+X25519 key; a post-quantum key that does not check out is refused, never passed over.
+The window says which: "post-quantum" or "X25519 only", on the conversation's banner, its
+Details, Settings' **Check attestation**, and each message's and reply's mark. Every
+request goes over a connection whose TLS key must be the attested one, checked as the
+connection is made and before a byte of the request is written, through a proxy too; any
+other key sends nothing and attests again. The attestation is used again for five
+minutes at most, and never past the deadline the document names. Only a successful
+reply that came back sealed is opened. The model list and the document are the only
+requests sent unsealed, and carry no key. The prompt cache's secret is the app's own,
+random and kept in memory only. What is not checked here: that the router passes a
 request only to attested model enclaves - that is its published code, whose build the
 attestation checks.
 
@@ -259,9 +277,11 @@ nano-gpt's Private Mode models run in enclaves operated by Tinfoil. Before anyth
 sent, the enclave is attested: its hardware report (AMD SEV-SNP or Intel TDX) against
 the vendor's root, and its software release against Sigstore's record of Tinfoil's
 releases (one older than the latest is named). Each message is then sealed on this
-machine to a key only that enclave holds, and the reply comes back sealed the same way.
-nano-gpt relays ciphertext: it sees your account, the model, the timing, the sizes and
-the cost, never the text.
+machine to a key only that enclave holds (X25519, which the marks say), and the reply
+comes back sealed the same way. nano-gpt relays ciphertext: it sees your account, the
+model, the timing, the sizes and the cost, never the text. nano-gpt's relay serves only
+Tinfoil's older attestation format, so these models are attested with it, as before,
+until nano-gpt's relay serves the V3 format; Tinfoil's own API uses V3 already (above).
 
 - The enclave is attested again before a message once its attestation is five minutes
   old (time the computer spent asleep counts), and when it says its key has changed. An
@@ -389,7 +409,7 @@ Tinfoil's router - beside its badge: *TEE · verified · run by Fortanix*.
 | API keys, and passwords written into addresses | your desktop's keyring, under `da-assistant` |
 | Model lists, the dictionary index, the error log (readable only by you), a note the chat view keeps of WebKit failing | `~/.cache/da-assistant` |
 | Every image sent, only with **Save every image sent** ticked (Settings > Advanced, off by default) | `~/.cache/da-assistant/captures` |
-| The encyclopedia's database; what WebKit keeps for the chat view and the articles (its HSTS list, and the salts of its storage); Tinfoil's client and Ruffle, when the app is run from source | `~/.local/share/da-assistant` |
+| The encyclopedia's database; what WebKit keeps for the chat view and the articles (its HSTS list, and the salts of its storage); Tinfoil's client, its V3 verifier and Ruffle, when the app is run from source | `~/.local/share/da-assistant` |
 | Sigstore's trust root, once a `private/` model has been attested | Tinfoil's client keeps it in `sigstore-python`'s own folders, `~/.local/share/sigstore-python` and `~/.cache/sigstore-python` |
 | A hidden launcher entry, for desktops whose shortcuts go through the GlobalShortcuts portal | `~/.local/share/applications/org.digitalarchon.DAAssistant.desktop` |
 | Shortcuts, where the app writes them into your desktop's own keybindings | that desktop's own settings |

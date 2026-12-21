@@ -338,13 +338,23 @@ else is said of it: nothing is ever sent there in the clear.
   Chutes' own. A Chutes key goes to Chutes' three addresses - `llm.chutes.ai`,
   `api.chutes.ai` (where its encryption goes) and `claude.chutes.ai` - and nowhere else.
 - **Tinfoil** (preliminary): every model is **end-to-end encrypted** to Tinfoil's router
-  enclave, attested from Tinfoil's own attestation service (`atc.tinfoil.sh`) before
-  anything is sent, over a connection pinned to the enclave's attested TLS key, so not a
-  byte of the request goes to anything else. Tinfoil sees your account, the model, the
-  timing, the sizes and the cost, never the text. Its key goes to
-  `https://inference.tinfoil.sh` and nowhere else. It needs Tinfoil's client, as
-  `private/` models do: the AppImage carries it; from source,
-  `tools/install-private-mode.sh`.
+  enclave, attested with Tinfoil's V3 attestation before anything is sent: the app
+  fetches the router's attestation document from `inference.tinfoil.sh` itself, for a
+  fresh random nonce and without the key, and checks it on this computer (the hardware's
+  report, the release's Sigstore record, the router's repository). The document carries
+  everything it is checked against, so nothing else is contacted: not GitHub, AMD,
+  Intel or Tinfoil's other services. Requests are sealed **post-quantum** (ML-KEM-768
+  with X25519) where the document offers it, as it does now, over a connection pinned to
+  the enclave's attested TLS key, so not a byte of the request goes to anything else; the
+  banner, the Details and each message's mark say "post-quantum" (or "X25519 only"
+  where this computer's cryptography has no ML-KEM). An attestation is used for five
+  minutes at most, and never past the deadline its document names. Tinfoil sees your
+  account, the model, the timing, the sizes and the cost, never the text. Its key goes to
+  `https://inference.tinfoil.sh` and nowhere else. It needs Tinfoil's client and its V3
+  verifier: the AppImage carries both; from source, `tools/install-private-mode.sh`
+  installs both. Without the verifier nothing is sent, and nothing falls back to the
+  older attestation. (NanoGPT's `private/` models are attested with Tinfoil's older
+  format, through NanoGPT's relay, as before, until that relay serves the V3 one.)
 
 Outside Privacy Mode a Tinfoil model, or a Chutes `-TEE` one, is still sealed and
 attested before each request; the web search is never run for it, since the query would
@@ -757,7 +767,13 @@ tools/install-private-mode.sh --remove  # and to take it out again
 That installs Tinfoil's SDK and what it depends on - exactly the wheels
 `packaging/private-mode.lock` pins by sha256, nothing else, from PyPI over https,
 whatever this machine's pip settings say - into
-`~/.local/share/da-assistant/private-mode`, which the app puts first on its path. (Up to
+`~/.local/share/da-assistant/private-mode`, which the app puts first on its path; and,
+beside it in `~/.local/share/da-assistant/tinfoil-v3`, Tinfoil's V3 verifier (tinfoil
+0.16.1 alone, from `packaging/tinfoil-v3.lock`, the same way), which Tinfoil's own API is
+attested with. That one cannot share a process with the SDK above, which NanoGPT's
+relay still needs, so the app runs it in a process of its own; it is put in place only
+once it has verified a recorded attestation document. Run it again after updating the
+app from source. (Up to
 4.2.0 an index or an insecure host set for pip - `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`, a
 `pip.conf` - applied to it; the hashes held all the same.) It does
 not touch system packages, and it runs no code from nano-gpt: nano-gpt's own client is a
@@ -1610,6 +1626,7 @@ assistant/
   privacy.py               Privacy Mode: TEE attestation, reply records, the session
   sealed.py                end-to-end encrypted Private Mode, via Tinfoil's SDK
   sdk_guard.py             holds Tinfoil's and Sigstore's fetches to https (the DA apps' copy)
+  tinfoil_v3.py            runs Tinfoil's V3 verifier in a process of its own (SealedLore's copy)
   ethsig.py                Keccak-256 and secp256k1 recovery, for TEE signatures
   dcap.py                  Intel TDX quote verification: chain, revocation, TCB
   nras.py                  NVIDIA's GPU verdict, its signatures checked
@@ -1648,12 +1665,13 @@ assistant/
     bubbles.py             the transcript as widgets, when WebKit is unavailable
     redact.py              the black-out editor, for captures and attached pictures
     shortcuts.py           Settings > Shortcuts, and its key-capture button
-tools/install-private-mode.sh  installs the end-to-end encryption client from the lock
+tools/install-private-mode.sh  installs the end-to-end encryption client and Tinfoil's V3
+                           verifier from their locks
 tools/install-ruffle.sh    installs Ruffle from packaging/ruffle.lock
 tools/install-autostart.sh starts the app at login, from tools/da-assistant.desktop
 packaging/                 the reproducible AppImage build (see packaging/README.md), the
                            icon source, and the hash-pinned locks for the Private Mode
-                           client and Ruffle
+                           client, Tinfoil's V3 verifier and Ruffle
 tests/                     regression tests
 ```
 

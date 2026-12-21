@@ -6,7 +6,8 @@ Registered on a WebKit context of the app's own, which every view the app makes 
     enc://image/<id>          a picture, read from the DVD's IMAGE_DATA
     enc://flash/<name>.swf    a page that plays that animation with Ruffle
     enc://flash/ruffle/<file> Ruffle's own scripts and WebAssembly
-    enc://flash/swf/<name>    the animation itself, for Ruffle to fetch
+    enc://flash/swf/<name>    the animation itself, for Ruffle to fetch, and any other
+                              animation it loads by a relative address (SWF_FOLDER)
 
 The Flash page, Ruffle and the animation share one origin, enc://flash, so Ruffle's
 fetches are same-origin and need nothing relaxed. Films and sounds are not served
@@ -147,6 +148,12 @@ def _finish(request, uri, found):
         print(f"[enc] {uri} not answered: {e!r}")
 
 
+# The folder an animation is served from, and the base its relative addresses resolve
+# against: on the DVD an animation and what it loads lie in one folder, and Ruffle would
+# otherwise take the page's address, enc://flash/<name>.swf, so that "child.swf" asked for
+# enc://flash/child.swf - the player page for an animation of that name, not the animation.
+SWF_FOLDER = "enc://flash/swf/"
+
 FLASH_CSP = ("default-src 'none'; script-src enc: 'unsafe-inline' 'wasm-unsafe-eval'; "
              "connect-src enc:; img-src enc: data: blob:; media-src enc: blob:; "
              "style-src 'unsafe-inline'; worker-src blob:")
@@ -161,7 +168,7 @@ def flash_page(name):
         return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>"
                 f"body{{font:15px system-ui;margin:3em;color:#ccc;background:#222}}"
                 f"</style></head><body>{body}</body></html>")
-    swf = html.escape(f"enc://flash/swf/{name}")
+    swf = html.escape(f"{SWF_FOLDER}{name}")
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="{FLASH_CSP}">
 <style>
@@ -179,5 +186,5 @@ window.RufflePlayer.config = {{
 }};
 var player = window.RufflePlayer.newest().createPlayer();
 document.getElementById("player").appendChild(player);
-player.load({{ url: "{swf}" }});
+player.load({{ url: "{swf}", base: "{SWF_FOLDER}" }});
 </script></body></html>"""

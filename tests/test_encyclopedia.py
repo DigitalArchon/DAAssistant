@@ -1435,7 +1435,8 @@ class Scheme(DvdCase):
         page, mime = encscheme.resolve("enc://flash/13.swf", encyclopedia)
         self.assertEqual(mime, "text/html")
         if ruffle.location():
-            self.assertIn(b'player.load({ url: "enc://flash/swf/13.swf" })', page)
+            self.assertIn(b'player.load({ url: "enc://flash/swf/13.swf", '
+                          b'base: "enc://flash/swf/" })', page)
         else:
             self.assertIn(b"tools/install-ruffle.sh", page)
 

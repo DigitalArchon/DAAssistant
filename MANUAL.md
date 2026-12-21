@@ -1125,7 +1125,8 @@ What it takes:
 - **Animations** (160 SWF files) are played by [Ruffle](https://ruffle.rs), a Flash
   Player emulator, version-pinned and hash-checked by `packaging/ruffle.lock`. It plays
   the older ActionScript 1 and 2 animations (117 of them) well and the newer
-  ActionScript 3 ones (43) only partly.
+  ActionScript 3 ones (43) only partly. An animation that loads another by name gets
+  it from the DVD's media folders, as it did on the DVD; nothing else is reached.
 - Searching and reading never leave this machine. A question sends the tagged
   articles, or Ask Encyclopedia's passages, to the answering model - privately in Privacy
   Mode. Ask Encyclopedia never searches the web.

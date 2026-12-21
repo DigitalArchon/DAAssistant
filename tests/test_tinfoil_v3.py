@@ -523,6 +523,22 @@ class WhatItRestsOn(unittest.TestCase):
         # Privacy Mode's own stays the relay's.
         self.assertEqual(locked("private-mode.lock")["tinfoil"], "0.15.0")
 
+    def test_the_app_names_the_suites_as_the_runner_does_and_starts_without_it(self):
+        """privacy.py keeps the suites' names and words itself, the runner's own: the
+        runner needs Python 3.11 (datetime.UTC), as Tinfoil's clients do, and the app
+        starts on 3.10 too, so nothing it imports at start imports the runner."""
+        from assistant import privacy
+        self.assertEqual((privacy.X25519, privacy.MLKEM768_X25519),
+                         (tinfoil_v3.X25519, tinfoil_v3.MLKEM768_X25519))
+        self.assertEqual(privacy.SUITE_WORDS, tinfoil_v3.SUITE_WORDS)
+        for name in ("privacy.py", "sealed.py", "models.py", "llm.py", "app.py"):
+            tree = ast.parse((ROOT / "assistant" / name).read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    named = {getattr(node, "module", None) or ""} | {
+                        alias.name for alias in node.names}
+                    self.assertFalse({"tinfoil_v3", "tinfoil_direct"} & named, name)
+
     def test_the_module_needs_nothing_of_any_app_to_run_as_the_child(self):
         """Run by path in a process of its own, and copied line for line from SealedLore:
         at its top, the standard library alone."""

@@ -59,11 +59,10 @@ from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
 from . import models, netguard, proxy, safejson, sdk_guard, vendored
-from .tinfoil_v3 import SUITE_WORDS, X25519
 from .dcap import since_boot
 from .streams import LineTooLong, read_lines
-from .privacy import (E2EE, Attestation, ModelRetired, PrivacyError, is_private_mode,
-                      offers_private_mode, unsealed_words)
+from .privacy import (E2EE, SUITE_WORDS, X25519, Attestation, ModelRetired, PrivacyError,
+                      is_private_mode, offers_private_mode, unsealed_words)
 
 RELAY_PATH = "/api/v1/private/tinfoil"
 ROUTER_REPO = "tinfoilsh/confidential-model-router"
@@ -161,8 +160,8 @@ class Verified:
     # The sha256 of the enclave's TLS key (its SubjectPublicKeyInfo, DER, in hex), as the
     # attestation binds it: what a direct connection pins to (tinfoil_direct.py).
     tls_public_key: str = ""
-    # The suite the key seals with (tinfoil_v3.py: "x25519", or "mlkem768-x25519",
-    # post-quantum): nano-gpt's relay's key is X25519.
+    # The suite the key seals with (tinfoil_v3.py's "x25519", or "mlkem768-x25519",
+    # post-quantum; privacy.SUITE_WORDS): nano-gpt's relay's key is X25519.
     sealing: str = X25519
     # When the attestation stops vouching for the key, where it says (Tinfoil V3's
     # freshness deadline, an aware datetime): reused no later, however recent.

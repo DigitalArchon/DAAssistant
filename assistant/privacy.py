@@ -75,7 +75,6 @@ import requests
 
 from . import dcap, netguard, nras, safejson, services
 from .ethsig import keccak256, recover_personal
-from .tinfoil_v3 import MLKEM768_X25519, SUITE_WORDS, X25519
 
 NRAS_URL = "https://nras.attestation.nvidia.com/v3/attest/gpu"
 TIMEOUT_SECONDS = 30
@@ -592,7 +591,13 @@ class Attestation:
         return found
 
 
-# How a mark or a headline names the suite a request is sealed with (tinfoil_v3.py).
+# The suites a request is sealed with, by tinfoil_v3.py's names and in its words (held
+# equal to them by tests/test_tinfoil_v3.py). Not imported from it: it needs Python 3.11
+# (datetime.UTC), as Tinfoil's clients do, and the app itself starts on 3.10 too.
+X25519, MLKEM768_X25519 = "x25519", "mlkem768-x25519"
+SUITE_WORDS = {MLKEM768_X25519: "ML-KEM-768 with X25519 (post-quantum)",
+               X25519: "X25519 (not post-quantum)"}
+# How a mark or a headline names it.
 SUITE_LABELS = {MLKEM768_X25519: "post-quantum", X25519: "X25519 only"}
 
 

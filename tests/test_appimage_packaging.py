@@ -295,6 +295,7 @@ class TheTwoLocksAgree(unittest.TestCase):
         # Advisories published on the projects' own repositories (Dec 2026).
         self.assertIn(("httpx2", "2.18.0"), floors)
         self.assertIn(("httpcore2", "2.18.0"), floors)
+        self.assertIn(("pydantic", "2.14.2"), floors)
         for name, floor in floors:
             locked = private[re.sub(r"[-_.]+", "-", name).lower()]
             self.assertGreaterEqual(version(locked), version(floor), f"{name}=={locked}")

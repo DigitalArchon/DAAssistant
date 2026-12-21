@@ -261,6 +261,13 @@ class TheTwoLocksAgree(unittest.TestCase):
         self.assertNotEqual(self.pins("packaging/appimage/requirements.lock")["markdown"],
                             "3.11.4")
 
+    def test_sigstore_and_tuf_are_of_the_lines_the_sdk_guard_is_written_for(self):
+        """assistant/sdk_guard.py rests on sigstore 4.5's and TUF 7.0's internals: a patch
+        release within either line, nothing past it."""
+        private = self.pins("packaging/private-mode.lock")
+        self.assertRegex(private["sigstore"], r"^4\.5\.\d+$")
+        self.assertRegex(private["tuf"], r"^7\.0\.\d+$")
+
     def test_pygobject_stays_below_the_release_that_needs_a_newer_glib(self):
         """PyGObject 3.59 needs GLib 2.84; the oldest supported systems (Ubuntu 24.04,
         Mint 22) have 2.80, and the bundled PyGObject loads the host's GLib. A relock with

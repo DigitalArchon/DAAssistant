@@ -1500,6 +1500,30 @@ class Scheme(DvdCase):
         self.assertIsNone(ruffle.file("../ruffle.js"))
         self.assertIsNone(ruffle.file("LICENSE_MIT"))
 
+    def test_ruffle_is_served_as_its_release_lays_it_out(self):
+        """0.8.0 is one script, which fetches the WebAssembly beside it (named by its
+        build, with a dash in one) from the folder its own address is in."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        shipped = {"ruffle.js": b"/* player */", "ruffle_web_bg.QDRSAAAZ.wasm": b"\0asm",
+                   "ruffle_web-wasm_mvp_bg.UMWKJ7EM.wasm": b"\0asm mvp",
+                   "LICENSE_MIT": b"MIT", "VERSION": b"0.8.0\n"}
+        for name, data in shipped.items():
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+        encyclopedia = self.imported()
+        with mock.patch.object(ruffle, "BUNDLED_DIR", folder):
+            self.assertEqual(ruffle.version(), "0.8.0")
+            for name, mime in (("ruffle.js", "text/javascript"),
+                               ("ruffle_web_bg.QDRSAAAZ.wasm", "application/wasm"),
+                               ("ruffle_web-wasm_mvp_bg.UMWKJ7EM.wasm", "application/wasm")):
+                self.assertEqual(encscheme.resolve(f"enc://flash/ruffle/{name}", encyclopedia),
+                                 (shipped[name], mime))
+            for name in ("LICENSE_MIT", "VERSION"):
+                self.assertIsNone(encscheme.resolve(f"enc://flash/ruffle/{name}", encyclopedia))
+            page = encscheme.flash_page("13.swf")
+        self.assertIn('<script src="enc://flash/ruffle/ruffle.js">', page)
+
 
 class StubClient:
     """Plans, checks and answers the way a model would, as scripted."""

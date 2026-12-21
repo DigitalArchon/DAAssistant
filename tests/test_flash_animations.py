@@ -1,5 +1,6 @@
 """The encyclopedia's Flash animations: an animation that loads another by a relative
-address gets it from the folder it was served from, as on the DVD.
+address gets it from the folder it was served from, as on the DVD; and Ruffle's
+WebAssembly is answered so that it compiles as it arrives.
 
 The animations here are made up on the spot (AVM1, SWF 8): a parent that draws a blue
 square and loads "child.swf" into _level1 by a relative address, and a child that draws
@@ -237,6 +238,62 @@ class RelativeLoads(unittest.TestCase):
         found = set()
         self.assertTrue(support.pump(lambda: found.update(colours()) or found >= {
             "blue", "green"}, 30), found)
+
+
+# Compiles a WebAssembly module as Ruffle does, streaming it, and says how that went.
+STREAMING = """
+WebAssembly.compileStreaming(fetch("enc://flash/ruffle/empty.wasm")).then(
+  function () { document.title = "streamed"; },
+  function (error) { document.title = "refused " + error; });
+"""
+
+
+class WasmReplies(unittest.TestCase):
+    """Ruffle compiles its WebAssembly as it arrives (instantiateStreaming), which takes
+    only a reply whose Content-Type header says application/wasm; an enc:// reply that
+    carried the type alone made it read all 14 MB first, and warn."""
+
+    def setUp(self):
+        self.ruffle = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.ruffle, ignore_errors=True)
+        with open(os.path.join(self.ruffle, "ruffle.js"), "w") as f:
+            f.write(STREAMING)
+        with open(os.path.join(self.ruffle, "empty.wasm"), "wb") as f:
+            f.write(b"\0asm\x01\0\0\0")         # a module with nothing in it
+        patcher = mock.patch.object(ruffle, "BUNDLED_DIR", self.ruffle)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_the_webassembly_is_answered_with_a_header(self):
+        if article_view.WebKit2 is None:
+            self.skipTest("needs WebKit")
+
+        class Request:
+            def __init__(self):
+                self.answers = []
+
+            def finish(self, _stream, length, mime):
+                self.answers.append(("finish", length, mime))
+
+            def finish_with_response(self, response):
+                self.answers.append(("response", type(response).__name__))
+
+        for name, answer in (("ruffle.js", ("finish", len(STREAMING), "text/javascript")),
+                             ("empty.wasm", ("response", "URISchemeResponse"))):
+            request = Request()
+            encscheme._finish(request, f"enc://flash/ruffle/{name}",
+                              encscheme.resolve(f"enc://flash/ruffle/{name}", Dvd(self.ruffle)))
+            self.assertEqual(request.answers, [answer], name)
+
+    def test_the_webassembly_compiles_as_it_arrives(self):
+        if article_view.WebKit2 is None:
+            self.skipTest("needs WebKit")
+        window = article_view.FlashWindow(Dvd(self.ruffle), "any.swf")
+        self.addCleanup(lambda: (window.destroy(), support.pump(lambda: False, 0.2)))
+        view = window.webview
+        self.assertTrue(support.pump(lambda: (view.get_title() or "").startswith(
+            ("streamed", "refused")), 20))
+        self.assertEqual(view.get_title(), "streamed")
 
 
 if __name__ == "__main__":

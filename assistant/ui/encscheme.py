@@ -38,6 +38,8 @@ else:  # pragma: no cover
     WebKit2 = None
 
 SCHEME = "enc"
+# Ruffle's WebAssembly, the one reply that carries its type as a header too (_finish)
+WASM = "application/wasm"
 _SWF = re.compile(r"^[\w-]+\.swf$", re.I)
 # The most of an animation read: the DVD's are a few hundred kilobytes, and one read
 # whole was any file at all of the size it had.
@@ -143,9 +145,30 @@ def _finish(request, uri, found):
             return
         data, mime = found
         stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
-        request.finish(stream, len(data), mime)
+        if mime == WASM:
+            request.finish_with_response(_with_content_type(stream, len(data), mime))
+        else:
+            request.finish(stream, len(data), mime)
     except Exception as e:  # noqa: BLE001 - its view closed meanwhile, say
         print(f"[enc] {uri} not answered: {e!r}")
+
+
+def _with_content_type(stream, length, mime):
+    """A reply that carries its type as a Content-Type header too. A reply finished
+    with a type alone shows fetch() none, and WebAssembly's streaming compile refuses
+    any reply without "application/wasm" there: Ruffle then fell back to reading its
+    14 MB module whole before compiling it. Only Ruffle's WebAssembly is answered so;
+    every other reply is as it was. (URISchemeResponse: WebKitGTK 2.36.)"""
+    import gi
+    gi.require_version("Soup", "3.0" if gi.get_required_version("WebKit2") == "4.1"
+                       else "2.4")
+    from gi.repository import Soup
+    response = WebKit2.URISchemeResponse.new(stream, length)
+    response.set_content_type(mime)
+    headers = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
+    headers.append("Content-Type", mime)
+    response.set_http_headers(headers)
+    return response
 
 
 # The folder an animation is served from, and the base its relative addresses resolve

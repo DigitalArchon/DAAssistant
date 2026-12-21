@@ -14,52 +14,57 @@ tests/test_appimage_packaging.py fails until the releases named here are the one
 python/  The bundled Python, and what is built into it
 -----------------------------------------------------
 
-python-build-standalone 20260929, CPython 3.12.14 (x86_64-unknown-linux-gnu).
+python-build-standalone 20261215, CPython 3.12.16 (x86_64-unknown-linux-gnu).
 pins.sh fetches its install_only_stripped archive, which leaves out the licences; they are
 python/licenses/ of the full archive that one is made from:
 
-  https://github.com/astral-sh/python-build-standalone/releases/download/20260929/cpython-3.12.14%2B20260929-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst
-  sha256 fff5014c053442058d7911bbd928e534b164747b1e08b8c2c6b0eb2bb448360b
+  https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst
+  sha256 eff872bb6a82e410bc3299ebde0ab017db93baace8635215644c27ed1a9c5cdf
   (as listed in that release's SHA256SUMS)
 
 What each covers, as that archive's PYTHON.json and the release's pythonbuild/downloads.json
 say:
 
-  LICENSE.cpython.txt      CPython 3.12.14 itself, and what its source incorporates
-  LICENSE.openssl-3.txt    OpenSSL 3.5.9 (_ssl, _hashlib)
-  LICENSE.sqlite.txt       SQLite 3.53.1 (_sqlite3)
-  LICENSE.libedit.txt      libedit 20240808-3.1 (readline)
+  LICENSE.cpython.txt      CPython 3.12.16 itself, and what its source incorporates
+  LICENSE.openssl-3.txt    OpenSSL 3.5.10 (_ssl, _hashlib)
+  LICENSE.sqlite.txt       SQLite 3.55.0 (_sqlite3)
+  LICENSE.libedit.txt      libedit 20260512-3.1 (readline)
   LICENSE.ncurses.txt      ncurses 6.5 (_curses, readline, share/terminfo)
-  LICENSE.libffi.txt       libffi 3.4.8 (_ctypes)
-  LICENSE.liblzma.txt      xz 5.8.4 (_lzma)
+  LICENSE.libffi.txt       libffi 3.8.3 (_ctypes)
+  LICENSE.liblzma.txt      xz 5.8.5 (_lzma)
   LICENSE.bzip2.txt        bzip2 1.0.8 (_bz2)
-  LICENSE.zlib.txt         zlib 1.3.2 (zlib, binascii, _tkinter)
-  LICENSE.expat.txt        expat 2.8.5 (pyexpat)
+  LICENSE.zlib.txt         zlib 1.4 (zlib, binascii, _tkinter)
+  LICENSE.expat.txt        expat 2.11.0 (pyexpat, and fontconfig's in Tk)
   LICENSE.mpdecimal.txt    mpdecimal 4.0.0 (_decimal)
   LICENSE.libuuid.txt      libuuid 1.0.3 (_uuid)
   LICENSE.bdb.txt          Berkeley DB 6.0.19, Sleepycat licence (_dbm)
-  LICENSE.tcl.txt          Tcl 9.0.4 (_tkinter, lib/libtcl9.0.so)
-  LICENSE.libX11.txt       libX11 1.8.13, linked into Tk
+  LICENSE.tcl.txt          Tcl 9.0.5 (_tkinter, lib/libtcl9.0.so)
+  LICENSE.libX11.txt       libX11 1.8.14, linked into Tk
   LICENSE.libXau.txt       libXau 1.0.12, linked into Tk
   LICENSE.libxcb.txt       libxcb 1.17.0, linked into Tk
-  LICENSE.openssl-1.1.txt  OpenSSL 1.1, and LICENSE.tix.txt, Tix: in python-build-
-  LICENSE.tix.txt          standalone's set; this build has neither
+  LICENSE.libXft.txt       libXft 2.3.9, linked into Tk
+  LICENSE.libXrender.txt   libXrender 0.9.12, linked into Tk
+  LICENSE.fontconfig.txt   fontconfig 2.17.1, linked into Tk
+  LICENSE.freetype.txt     FreeType 2.14.1, FreeType License (FTL), linked into Tk
+  LICENSE.zlib-ng.txt      zlib-ng, LICENSE.zstd.txt, zstd, and LICENSE.tix.txt, Tix:
+  LICENSE.zstd.txt         in python-build-standalone's set; this build has none of them
+  LICENSE.tix.txt          (its zlib, as zlib.ZLIB_RUNTIME_VERSION says, is zlib 1.4)
 
 Three more, for parts the archive ships under copyright notices of their own but has no
 file for, from the Tcl and Tk sources the same downloads.json pins:
 
-  LICENSE.tk.txt           Tk 9.0.4 (lib/libtcl9tk9.0.so): tk9.0.4/license.terms of
-                           https://prdownloads.sourceforge.net/tcl/tk9.0.4-src.tar.gz
-                           sha256 d7a146d2917eb8b5cc95276dbf0e3d03c7464d2b19c1675357857c989301dbb4
-  LICENSE.itcl.txt         [incr Tcl] 4.3.8 (lib/itcl4.3.8):
-                           tcl9.0.4/pkgs/itcl4.3.8/license.terms
-  LICENSE.thread.txt       Thread 3.0.6 (lib/thread3.0.6):
-                           tcl9.0.4/pkgs/thread3.0.6/license.terms, both of
-                           https://prdownloads.sourceforge.net/tcl/tcl9.0.4-src.tar.gz
-                           sha256 d0aed49230bc02a65c1e0229e65f34590a4b037ec40d546f32573b467f7551ea
+  LICENSE.tk.txt           Tk 9.0.5 (lib/libtcl9tk9.0.so): tk9.0.5/license.terms of
+                           https://prdownloads.sourceforge.net/tcl/tk9.0.5-src.tar.gz
+                           sha256 89034276e316d4b0df9c94f3e7437e574d574751fc74880fc8bf0fffed69c629
+  LICENSE.itcl.txt         [incr Tcl] 4.3.9 (lib/itcl4.3.9):
+                           tcl9.0.5/pkgs/itcl4.3.9/license.terms
+  LICENSE.thread.txt       Thread 3.0.7 (lib/thread3.0.7):
+                           tcl9.0.5/pkgs/thread3.0.7/license.terms, both of
+                           https://prdownloads.sourceforge.net/tcl/tcl9.0.5-src.tar.gz
+                           sha256 30976086a2aa577dca715736085d089ba32b4171f4fdac1798e115cf1b4e678d
 
-The source of all of it: python-build-standalone at tag 20260929,
-https://github.com/astral-sh/python-build-standalone/tree/20260929, whose
+The source of all of it: python-build-standalone at tag 20261215,
+https://github.com/astral-sh/python-build-standalone/tree/20261215, whose
 pythonbuild/downloads.json names the source archive of each library with its sha256.
 
 

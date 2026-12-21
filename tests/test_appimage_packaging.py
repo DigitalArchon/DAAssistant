@@ -261,6 +261,15 @@ class TheTwoLocksAgree(unittest.TestCase):
         self.assertNotEqual(self.pins("packaging/appimage/requirements.lock")["markdown"],
                             "3.11.4")
 
+    def test_pygobject_stays_below_the_release_that_needs_a_newer_glib(self):
+        """PyGObject 3.59 needs GLib 2.84; the oldest supported systems (Ubuntu 24.04,
+        Mint 22) have 2.80, and the bundled PyGObject loads the host's GLib. A relock with
+        UPGRADE=1 must not take it."""
+        with open(os.path.join(ROOT, "packaging/appimage/sdists.in"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"(?m)^PyGObject<3\.59$")
+        locked = self.pins("packaging/appimage/sdists.lock")["pygobject"]
+        self.assertLess(tuple(int(part) for part in locked.split(".")), (3, 59))
+
     def test_the_lock_meets_every_floor_the_in_file_sets(self):
         # A relock keeps what the lock already pins, so a floor added for an advisory
         # (certifi's root, pyasn1's and dnspython's denials of service) is only as good

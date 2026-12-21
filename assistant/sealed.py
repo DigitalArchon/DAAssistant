@@ -259,13 +259,15 @@ def guard_sdk_requests(package="tinfoil"):
     redirect anywhere, https to http included: a 30x from any of them, or from whatever
     answered at their address, sent the next fetch in the clear, through no check of the
     app's. It is not changed on disk."""
-    return sorted(sdk_guard.guard(netguard.is_local, package, check=netguard.check))
+    return sorted(sdk_guard.guard(netguard.is_local, package, check=netguard.check,
+                                  user_agent=services.USER_AGENT))
 
 
 def guard_sigstore():
     """sigstore-python, as Tinfoil's SDK verifies the router's release with it, guarded
     (sdk_guard.guard_sigstore). Raises Unguarded where it cannot be."""
-    return sdk_guard.guard_sigstore(netguard.is_local, check=netguard.check)
+    return sdk_guard.guard_sigstore(netguard.is_local, check=netguard.check,
+                                    user_agent=services.USER_AGENT)
 
 
 # How long an attestation through the SDK may take in all: its fetches each have their

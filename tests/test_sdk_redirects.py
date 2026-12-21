@@ -33,7 +33,7 @@ import support  # noqa: E402,F401  (the suite's own cache, before the app is imp
 import requests  # noqa: E402
 import urllib3  # noqa: E402
 
-from assistant import netguard, proxy, sdk_guard, sealed  # noqa: E402
+from assistant import netguard, proxy, sdk_guard, sealed, services  # noqa: E402
 from assistant.config import Config  # noqa: E402
 from assistant.privacy import PrivacyError  # noqa: E402
 
@@ -418,7 +418,7 @@ class SigstoresTrustRoot(unittest.TestCase):
 
     @staticmethod
     def guarded_fetcher():
-        return sdk_guard._fetcher_class(netguard.is_local)(
+        return sdk_guard._fetcher_class(netguard.is_local, user_agent=services.USER_AGENT)(
             app_user_agent="sigstore-python/4.5.0")
 
     def updater(self, **kwargs):
@@ -462,9 +462,11 @@ class SigstoresTrustRoot(unittest.TestCase):
         self.assertEqual(self.fetched(self.guarded_fetcher()), b"fine")
         self.assertEqual(self.wire.sent,
                          [TUF_URL, "https://tuf.example/elsewhere/14.root.json"])
-        # TUF's own User-Agent, sigstore's before it, as its fetcher sends them
-        self.assertEqual(set(self.wire.agents),
-                         {f"sigstore-python/4.5.0 python-tuf/{tuf.__version__}"})
+        # The app's fixed User-Agent alone, never TUF's or sigstore's with their versions
+        # (sdk_guard's user_agent: no telemetry, Dec 2026).
+        self.assertEqual(set(self.wire.agents), {services.USER_AGENT})
+        self.assertFalse([agent for agent in self.wire.agents
+                          if "python-tuf" in agent or tuf.__version__ in agent])
 
     def test_only_a_few_are_followed(self):
         from tuf.api import exceptions

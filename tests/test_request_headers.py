@@ -216,5 +216,91 @@ class TheAppsOwnClients(WireCase):
                         built["httpx.Client"])
 
 
+def tinfoils_client():
+    try:
+        import tinfoil  # noqa: F401
+        import tuf  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+@unittest.skipUnless(tinfoils_client(), "Tinfoil's client is not installed here "
+                                        "(tools/install-private-mode.sh)")
+class TheSdkGuard(WireCase):
+    """What Tinfoil's SDK and sigstore fetch themselves, for nano-gpt's relay's
+    attestation, through sdk_guard (SealedLore's canonical guard), given the app's
+    User-Agent by sealed.guard_sdk_requests: requests' python-requests/<version>, tinfoil's
+    Tinfoil-SDK and Tinfoil-SDK-Version, and TUF's sigstore-python/<version>
+    python-tuf/<version> never leave."""
+
+    def test_the_sdks_requests_say_only_the_apps_name(self):
+        from assistant import sdk_guard
+        session_class = sdk_guard._session_class(netguard.is_local,
+                                                 user_agent=services.USER_AGENT)
+        with session_class() as session:
+            session.post(self.base + "/attestation", json={}, timeout=10,
+                         headers={"Tinfoil-SDK": "tinfoil-python",
+                                  "Tinfoil-SDK-Version": "0.15.0",
+                                  "X-Stainless-OS": "Linux"})
+        self.assert_plain(1)
+
+    def test_sigstores_trust_root_fetch_says_only_the_apps_name(self):
+        from assistant import sdk_guard
+        fetcher = sdk_guard._fetcher_class(netguard.is_local, user_agent=services.USER_AGENT)(
+            app_user_agent="sigstore-python/4.5.1")
+        self.assertTrue(b"".join(fetcher.fetch(self.base + "/14.root.json")))
+        self.assert_plain(1)
+
+    def test_the_real_sdk_and_sigstore_guarded_as_the_app_guards_them(self):
+        """tinfoil and sigstore themselves, guarded by sealed.guard_sdk_requests, in a
+        process of their own: the SDK's bundle fetch and sigstore's trust root refresh,
+        each as it reaches urllib3's connection pools."""
+        import subprocess
+        import tempfile
+        script = """
+import io, os, sys
+sys.path[:0] = [sys.argv[1], *sys.argv[2:]]
+import platformdirs, urllib3
+home = os.environ["TUF_HOME"]
+platformdirs.user_data_dir = lambda name=None, *a, **k: os.path.join(home, "data", name)
+platformdirs.user_cache_dir = lambda name=None, *a, **k: os.path.join(home, "cache", name)
+heads = []
+def urlopen(pool, method, url, **kw):
+    whole = url if "://" in url else f"{pool.scheme}://{pool.host}{url}"
+    heads.append((whole, dict(kw.get("headers") or {})))
+    return urllib3.HTTPResponse(body=io.BytesIO(b"{}"), status=404, headers={},
+                                preload_content=False, request_url=whole)
+urllib3.connectionpool.HTTPConnectionPool.urlopen = urlopen
+from assistant import sealed, services
+from tinfoil.attestation.bundle import fetch_bundle_from
+sealed.guard_sdk_requests()
+try:
+    fetch_bundle_from("https://atc.example", enclave="inference.example")
+except Exception:
+    pass
+from sigstore.verify import Verifier
+try:
+    Verifier.production()
+except Exception:
+    pass
+assert len(heads) >= 2 and any("atc.example" in url for url, _ in heads), heads
+for url, headers in heads:
+    agent = {k.lower(): v for k, v in headers.items()}.get("user-agent")
+    assert agent == services.USER_AGENT, (url, headers)
+    named = [k for k in headers if k.lower().startswith(("tinfoil-sdk", "x-stainless"))]
+    assert not named, (url, headers)
+print("named", len(heads))
+"""
+        home = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, home, ignore_errors=True)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        done = subprocess.run([sys.executable, "-I", "-c", script, root,
+                               *sealed.client_folders()],
+                              env={"TUF_HOME": home, "PATH": os.environ.get("PATH", "")},
+                              capture_output=True, text=True, timeout=120)
+        self.assertTrue(done.stdout.startswith("named "), done.stdout + done.stderr[-2000:])
+
+
 if __name__ == "__main__":
     unittest.main()

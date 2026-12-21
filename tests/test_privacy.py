@@ -3896,6 +3896,37 @@ class Sealed(unittest.TestCase):
                 self.fail("a 307 was opened")
         self.assertNotIn("could not be opened", str(caught.exception))
 
+    def test_a_reply_whose_first_chunk_does_not_open_fails_before_it_is_read(self):
+        """From tinfoil-ehbp 0.8.0 a sealed reply is handed over only once its first chunk
+        has opened: one claiming to be sealed (the enclave's nonce on it) whose first chunk
+        does not open is refused by the request itself, before anything of it is read or
+        shown, as one that could not be opened."""
+        import httpx
+        try:
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+            from ehbp import EHBPTransport
+            from ehbp.protocol import RESPONSE_NONCE_HEADER
+        except ImportError:
+            self.skipTest("Privacy Mode's client is not installed here")
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        relay = httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={RESPONSE_NONCE_HEADER: "00" * 32,
+                          "x-nanogpt-private-mode": "tinfoil"},
+            content=b"\x00\x00\x00\x10" + b"not sealed at all"))
+        client = sealed.PrivateModeClient(
+            API_URL, "k",
+            enclave=sealed.Enclave(sealed.relay_url(API_URL),
+                                   verifier=lambda *_a: self.verified(key)),
+            transport_factory=lambda key, route: EHBPTransport.from_public_key_hex(
+                key, inner=relay),
+            preflight_client=httpx.Client(transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={"cacheScope": "c" * 64,
+                                                          "upstreamModel": "glm-5.3"}))))
+        with self.assertRaisesRegex(PrivacyError, r"^the encrypted reply could not be "
+                                                  r"opened: "):
+            with client.request(self.MODEL, {"messages": []}):
+                self.fail("a reply whose first chunk did not open was handed over")
+
     def test_a_redirect_of_the_preflight_is_not_followed_and_says_where(self):
         """The preflight carries the key, and httpx follows no redirect; but a 3xx read as
         "not JSON". Now it says where nano-gpt's relay pointed, its password not shown,

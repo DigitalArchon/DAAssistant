@@ -32,8 +32,8 @@ What does not:
 - **An API key goes only to its own provider**, at the address it was saved for, and a
   password written into an address only to that address.
 - **Nothing of yours is sent on the app's own initiative.** The app has no telemetry,
-  crash reporting or update check of its own, and it switches off the telemetry of the
-  libraries it uses (see [No telemetry](#no-telemetry)). In the background the app only
+  crash reporting or update check of its own, has never sent any, and keeps the reporting
+  built into the libraries it uses off (see [No telemetry](#no-telemetry)). In the background the app only
   refreshes the providers' model lists.
 - **Looking a word up in your dictionaries, and searching or reading the encyclopedia
   DVD**, happen on this computer. A question you ask about them goes to the model like
@@ -127,9 +127,10 @@ plain http, and only on this machine, on your local network or as a Tor onion se
 ## No telemetry
 
 DA Assistant contains no telemetry, analytics or crash reporting of its own, and no update
-or version check. It switches off the telemetry mechanisms of the libraries it uses
-(tracing, metrics and logs through OpenTelemetry, error reports through Sentry and the
-like), removes the headers that identify the software and the computer from its
+or version check, and has never sent any. Some of the libraries it uses have reporting
+built in (tracing, metrics and logs through OpenTelemetry, error reports through Sentry and
+the like), which stays off unless something outside the app switches it on, and the app
+never does. It closes the known ways to, removes the headers that identify the software and the computer from its
 requests, refuses to start when known telemetry code was loaded into it first, and its
 build checks that no known reporting package ships with it. In detail:
 

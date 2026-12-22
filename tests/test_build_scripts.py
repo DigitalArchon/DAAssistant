@@ -64,6 +64,8 @@ case "$1 $2 $3" in
   "-m pip install")
     echo "pip $*" >> "$FAKE_LOG"
     [ -z "${FAKE_PIP_FAILS-}" ] || { echo "ERROR: refused (stand-in)" >&2; exit 1; }
+    # Something else writing into a target while pip runs.
+    [ -z "${FAKE_DURING_PIP-}" ] || { mkdir -p "$FAKE_DURING_PIP"; echo mine > "$FAKE_DURING_PIP/notes.txt"; }
     target="" lock=""
     while [ $# -gt 0 ]; do
       case "$1" in --target) target=$2; shift ;; -r) lock=$2; shift ;; esac; shift
@@ -97,7 +99,7 @@ exec "$REAL_PYTHON" "$@"
 FAILING_MV = r"""#!/bin/bash
 n=$#
 for ((i = 1; i < n; i++)); do
-  case "$(basename -- "${!i}")" in *private-mode.new*|*tinfoil-v3.new*) exit 1 ;; esac
+  case "$(basename -- "${!i}")" in *.new|*.new.*) exit 1 ;; esac
 done
 exec /bin/mv "$@"
 """
@@ -132,20 +134,22 @@ class TheInstallReplacesOnlyWhatItMade(unittest.TestCase):
                               env=dict(self.env, **env))
         return done
 
-    def install(self, folder, names, mark="old"):
-        """An install as pip --target leaves one, its files saying `mark`."""
+    def install(self, folder, names, mark="old", extras=True):
+        """An install as pip --target leaves one, its files saying `mark`; with `extras`,
+        the __pycache__ and bin that imports from it and pip leave."""
         for name in names:
             (folder / name).mkdir(parents=True)
             (folder / name / "__init__.py").write_text(mark)
             (folder / f"{name}-1.0.dist-info").mkdir()
             (folder / f"{name}-1.0.dist-info" / "RECORD").write_text(
                 f"{name}/__init__.py,,\n{name}-1.0.dist-info/RECORD,,\n")
-        (folder / "__pycache__").mkdir()            # what imports from it leave
-        (folder / "bin").mkdir()
+        if extras:
+            (folder / "__pycache__").mkdir()        # what imports from it leave
+            (folder / "bin").mkdir()
 
     def installed(self):
         self.install(self.pm, ("tinfoil", "cryptography"))
-        self.install(self.v3, ("tinfoil",))
+        self.install(self.v3, ("tinfoil",), extras=False)
 
     def mark(self, folder):
         return (folder / "tinfoil" / "__init__.py").read_text().strip()
@@ -165,7 +169,7 @@ class TheInstallReplacesOnlyWhatItMade(unittest.TestCase):
         self.assertEqual(self.beside(), [])
 
     def test_remove_leaves_a_folder_it_did_not_make(self):
-        self.install(self.v3, ("tinfoil",))
+        self.install(self.v3, ("tinfoil",), extras=False)
         for folder in (self.pm, self.v3):           # the user's, or theirs and an install
             with self.subTest(folder=folder.name):
                 notes = self.mine(folder)
@@ -177,7 +181,7 @@ class TheInstallReplacesOnlyWhatItMade(unittest.TestCase):
                 notes.unlink()
 
     def test_an_install_does_not_replace_a_folder_it_did_not_make(self):
-        self.install(self.v3, ("tinfoil",))
+        self.install(self.v3, ("tinfoil",), extras=False)
         for folder in (self.pm, self.v3):
             with self.subTest(folder=folder.name):
                 notes = self.mine(folder)
@@ -187,6 +191,33 @@ class TheInstallReplacesOnlyWhatItMade(unittest.TestCase):
                 self.assertEqual(notes.read_text(), "mine")
                 self.assertNotIn("pip", self.log.read_text())    # refused before anything
                 notes.unlink()
+
+    def test_a_folder_that_changes_while_pip_runs_is_left_as_it_is_then(self):
+        """Checked again just before the swap, as SealedLore's installer does: a folder
+        that something else wrote into while pip ran is not replaced."""
+        for folder, marks in ((self.pm, ("old", "old")), (self.v3, ("new", "old"))):
+            with self.subTest(folder=folder.name):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                self.installed()
+                done = self.run_script(FAKE_DURING_PIP=str(folder))
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(str(folder), done.stderr)
+                self.assertEqual((folder / "notes.txt").read_text().strip(), "mine")
+                self.assertEqual((self.mark(self.pm), self.mark(self.v3)), marks)
+                self.assertEqual(self.beside(), ["private-mode", "tinfoil-v3"])
+
+    def test_a_verifier_folder_holds_tinfoil_alone(self):
+        """The verifier's folder is replaced only if it holds a tinfoil package and its
+        dist-info and nothing else, as SealedLore's installer has it: one that holds
+        another package as well is someone else's."""
+        self.install(self.pm, ("tinfoil", "cryptography"))
+        self.install(self.v3, ("tinfoil", "cryptography"))
+        done = self.run_script()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(str(self.v3), done.stderr)
+        self.assertNotIn("pip", self.log.read_text())
+        self.assertEqual((self.mark(self.pm), self.mark(self.v3)), ("old", "old"))
 
     def test_folders_beside_it_are_left_alone(self):
         self.installed()

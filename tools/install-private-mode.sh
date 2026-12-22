@@ -43,18 +43,28 @@ V3_LOCK="$ROOT/packaging/tinfoil-v3.lock"
 V3_DEST="$DATA/tinfoil-v3"
 PYTHON="${PYTHON:-python3}"
 
-# Whether FOLDER is missing, empty, or an install this script makes: packages as pip
-# --target leaves them, a tinfoil among them, and every name in it one their dist-info
-# RECORDs name, or the __pycache__ and bin that imports and pip leave. A folder that
-# holds anything else is someone else's, and is never replaced or removed.
+# Whether FOLDER is missing, empty, or an install this script makes of KIND. The
+# verifier: a tinfoil package and its dist-info, nothing else (as SealedLore's installer
+# has it). The client: packages as pip --target leaves them, a tinfoil among them, and
+# every name in it one their dist-info RECORDs name, or the __pycache__ and bin that
+# imports and pip leave. A folder that holds anything else is someone else's, and is
+# never replaced or removed.
 RECOGNISE='
 import csv, os, sys
-folder = sys.argv[1]
+folder, kind = sys.argv[1], sys.argv[2]
 if os.path.islink(folder):
     sys.exit("it is a link")
 if not os.path.isdir(folder):
     sys.exit("it is not a folder")
-names = os.listdir(folder)
+names = sorted(os.listdir(folder))
+if not names:
+    sys.exit(0)
+if kind == "verifier":
+    infos = [n for n in names if n.startswith("tinfoil-") and n.endswith(".dist-info")]
+    others = [n for n in names if n != "tinfoil" and n not in infos]
+    if infos and not others and all(os.path.isdir(os.path.join(folder, n)) for n in names):
+        sys.exit(0)
+    sys.exit("it holds what the verifier does not: " + ", ".join((others or names)[:5]))
 claimed, dists = {"__pycache__", "bin"}, set()
 for name in names:
     record = os.path.join(folder, name, "RECORD")
@@ -65,25 +75,27 @@ for name in names:
             for row in csv.reader(f):
                 if row and row[0]:
                     claimed.add(os.path.normpath(row[0]).split(os.sep)[0])
-if names and "tinfoil" not in dists:
+if "tinfoil" not in dists:
     sys.exit("it holds no install of Tinfoil'"'"'s client")
 other = sorted(set(names) - claimed)
 if other:
     sys.exit("it holds what no install of it does: " + ", ".join(other[:5]))'
 
+# refuse_unless_ours FOLDER KIND: stops the script, saying why, unless FOLDER is missing,
+# empty or an install of KIND (client or verifier) this script makes.
 refuse_unless_ours() {
   local why
   [ -e "$1" ] || [ -L "$1" ] || return 0
-  if ! why="$("$PYTHON" -I -c "$RECOGNISE" "$1" 2>&1)"; then
+  if ! why="$("$PYTHON" -I -c "$RECOGNISE" "$1" "$2" 2>&1)"; then
     echo "$1 is not an install this script made (${why:-not recognised}), so it is left" >&2
-    echo "as it is and nothing was changed. Move it elsewhere, then run this again." >&2
+    echo "as it is and nothing was put in its place. Move it elsewhere, then run this again." >&2
     exit 1
   fi
 }
 
 if [ "${1-}" = "--remove" ]; then
-  refuse_unless_ours "$DEST"
-  refuse_unless_ours "$V3_DEST"
+  refuse_unless_ours "$DEST" client
+  refuse_unless_ours "$V3_DEST" verifier
   rm -rf -- "$DEST" "$V3_DEST"
   echo "Removed $DEST and $V3_DEST"
   exit 0
@@ -104,14 +116,15 @@ if [ "$version" != "3.12" ]; then
   echo "missing for it, pip will say so and nothing will be installed." >&2
 fi
 
-refuse_unless_ours "$DEST"
-refuse_unless_ours "$V3_DEST"
+refuse_unless_ours "$DEST" client
+refuse_unless_ours "$V3_DEST" verifier
 
 # Each install goes into a folder of its own made beside the old one, then is swapped in
-# by renaming: the old install is renamed aside first, kept until the new one is in
-# place and checked, and put back if it can't be or doesn't check out. A failed or
-# interrupted install leaves whatever was there before; nothing is deleted but what
-# this run made, and the old install it replaced.
+# by renaming: the target is checked again just before (it may have changed while pip
+# ran), the old install renamed aside first, kept until the new one is in place and
+# checked, and put back if it can't be or doesn't check out. A failed or interrupted
+# install leaves whatever was there before; nothing is deleted but what this run made,
+# and the old install it replaced. Its folders are made by mktemp, never a fixed name.
 mkdir -p "$DATA"
 staging="" v3_staging="" swapped="" aside=""
 
@@ -120,7 +133,7 @@ staging="" v3_staging="" swapped="" aside=""
 swap() {
   aside=""
   if [ -e "$2" ]; then
-    aside="$(mktemp -d "$DATA/.$(basename "$2").old.XXXXXX")" || { aside=""; return 1; }
+    aside="$(mktemp -d --suffix=.before "$DATA/.$(basename "$2").XXXXXX")" || { aside=""; return 1; }
     if ! mv -T -- "$2" "$aside/install"; then
       rmdir -- "$aside"; aside=""; return 1
     fi
@@ -145,7 +158,7 @@ undo_swap() {
   [ -n "$target" ] || return 0
   swapped=""
   if [ -e "$target" ]; then
-    if out="$(mktemp -d "$DATA/.$(basename "$target").failed.XXXXXX")" &&
+    if out="$(mktemp -d --suffix=.failed "$DATA/.$(basename "$target").XXXXXX")" &&
        mv -T -- "$target" "$out/install"; then
       rm -rf -- "$out"
     else
@@ -172,7 +185,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-staging="$(mktemp -d "$DATA/.private-mode.new.XXXXXX")"
+staging="$(mktemp -d --suffix=.new "$DATA/.private-mode.XXXXXX")"
 echo "Installing $(grep -c '==' "$LOCK") pinned packages into $DEST"
 # Nothing of this machine's pip settings applies. --isolated leaves out the PIP_
 # variables - PIP_INDEX_URL or PIP_TRUSTED_HOST would have fetched from another index,
@@ -185,6 +198,7 @@ PIP_CONFIG_FILE=/dev/null "$PYTHON" -m pip install --quiet --isolated \
   --require-hashes --only-binary :all: --no-deps --no-compile \
   --target "$staging" -r "$LOCK"
 
+refuse_unless_ours "$DEST" client
 if ! swap "$staging" "$DEST"; then
   echo "The new install could not be put in place; $DEST is as it was." >&2
   exit 1
@@ -210,7 +224,7 @@ fi
 keep_swap
 
 # Tinfoil's V3 verifier, the same way: beside the old one, checked, then swapped in.
-v3_staging="$(mktemp -d "$DATA/.tinfoil-v3.new.XXXXXX")"
+v3_staging="$(mktemp -d --suffix=.new "$DATA/.tinfoil-v3.XXXXXX")"
 echo "Installing Tinfoil's V3 verifier (tinfoil 0.16.1 alone) into $V3_DEST"
 PIP_CONFIG_FILE=/dev/null "$PYTHON" -m pip install --quiet --isolated \
   --disable-pip-version-check --no-input \
@@ -247,6 +261,7 @@ print("ok: tinfoil " + tinfoil_v3.TINFOIL_VERSION + " verified the recorded docu
   echo "models need it; nano-gpt's private/ models do not." >&2
   exit 1
 fi
+refuse_unless_ours "$V3_DEST" verifier
 if ! swap "$v3_staging" "$V3_DEST"; then
   echo "Tinfoil's V3 verifier could not be put in place; $V3_DEST is as it was." >&2
   exit 1

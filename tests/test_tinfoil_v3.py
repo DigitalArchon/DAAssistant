@@ -582,7 +582,7 @@ class WhatItRestsOn(unittest.TestCase):
         beside; the recorded document verified with it, on the packages it installed;
         then in place of the old one, and not before."""
         script = (ROOT / "tools" / "install-private-mode.sh").read_text(encoding="utf-8")
-        start = script.index('v3_staging="$(mktemp -d "$DATA/.tinfoil-v3.new.XXXXXX")"')
+        start = script.index('v3_staging="$(mktemp -d --suffix=.new "$DATA/.tinfoil-v3.XXXXXX")"')
         part = script[start:]
         install = part[part.index("pip install"):part.index('-r "$V3_LOCK"')]
         for flag in ("--isolated", "--require-hashes", "--only-binary :all:", "--no-deps",

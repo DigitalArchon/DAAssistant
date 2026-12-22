@@ -725,6 +725,7 @@ class HoldingServer:
         self.heads = list(heads)
         self.released = threading.Event()
         self.served = 0
+        self.counted = threading.Condition()    # notified as each answer is counted
         self.context = None
         if tls:
             _certificate, pem, key_pem = self_signed("localhost")
@@ -763,7 +764,9 @@ class HoldingServer:
                         data += piece
                     data = data.split(b"\r\n\r\n", 1)[1]
                     conn.sendall(head)
-                    self.served += 1
+                    with self.counted:
+                        self.served += 1
+                        self.counted.notify_all()
                 self.released.wait(10)          # the rest held back
         except (OSError, ssl.SSLError):
             pass
@@ -825,7 +828,11 @@ class TheDocumentsFetchKeepsToItsDeadline(unittest.TestCase):
         self.assertEqual(tinfoil_direct.fetch_document(server.url, session=session), b"{}")
         time.sleep(0.6)                         # past the fetch's deadline
         self.assertEqual(session.get(server.url, timeout=5).content, b"{}")
-        self.assertEqual(server.served, 2)
+        # The server counts an answer only after sending it, so the client can have it
+        # first: wait for the count rather than read it once.
+        with server.counted:
+            self.assertTrue(server.counted.wait_for(lambda: server.served == 2, timeout=5),
+                            server.served)
 
     def test_each_read_waits_only_the_time_left_and_the_socket_is_put_back(self):
         ours, theirs = socket.socketpair()

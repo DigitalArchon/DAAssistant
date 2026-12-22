@@ -168,8 +168,8 @@ class AHostileEnvironment(unittest.TestCase):
         probe = subprocess.run([sys.executable, str(ROOT / "run-assistant"), "--probe"],
                                env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(probe.returncode, 0, probe.stderr[-2000:])
-        self.assertIn("Telemetry      : none sent, and nothing here can turn any on",
-                      probe.stdout)
+        self.assertIn("Telemetry      : nothing found that would send telemetry; this checks "
+                      "only this copy as it runs", probe.stdout)
         script = textwrap.dedent(f"""
             import json, os, subprocess, sys
             sys.path.insert(0, {str(ROOT)!r})

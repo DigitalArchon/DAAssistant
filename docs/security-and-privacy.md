@@ -31,10 +31,10 @@ What does not:
 
 - **An API key goes only to its own provider**, at the address it was saved for, and a
   password written into an address only to that address.
-- **Nothing of yours is sent on the app's own initiative.** There is no telemetry, no
-  crash reporting and no update check, and nothing can switch any on (see
-  [No telemetry](#no-telemetry)). In the background the app only refreshes the
-  providers' model lists.
+- **Nothing of yours is sent on the app's own initiative.** The app has no telemetry,
+  crash reporting or update check of its own, and it switches off the telemetry of the
+  libraries it uses (see [No telemetry](#no-telemetry)). In the background the app only
+  refreshes the providers' model lists.
 - **Looking a word up in your dictionaries, and searching or reading the encyclopedia
   DVD**, happen on this computer. A question you ask about them goes to the model like
   any other, with what it is about: the entries shown, the articles you tagged, or the
@@ -126,34 +126,38 @@ plain http, and only on this machine, on your local network or as a Tor onion se
 
 ## No telemetry
 
-DA Assistant sends nothing about itself, how it is used, this computer or its errors
-anywhere you did not ask it to: no tracing, metrics or logs (OpenTelemetry), no crash or
-error reports (Sentry and the like), no analytics or usage pings, no update or version
-checks, and none of the headers with which software describes itself and the computer.
+DA Assistant contains no telemetry, analytics or crash reporting of its own, and no update
+or version check. It switches off the telemetry mechanisms of the libraries it uses
+(tracing, metrics and logs through OpenTelemetry, error reports through Sentry and the
+like), removes the headers that identify the software and the computer from its
+requests, refuses to start when known telemetry code was loaded into it first, and its
+build checks that no known reporting package ships with it. In detail:
 
 - **Every request says only "DigitalArchon"** as its User-Agent: never the library,
   the Python version or the operating system that sent it (`python-requests/…`,
   `python-httpx/…`), whatever client makes it - the app's own, the end-to-end
   encryption clients, and Tinfoil's SDK and Sigstore's when they attest a `private/`
   model, which also lose the headers in which Tinfoil's SDK names itself and its version.
-- **Nothing can switch telemetry on.** As it starts, before anything else is loaded, the
-  app takes out of its environment every variable that could (`OTEL_…`, `SENTRY_…` and
-  the like), sets the off switches that libraries and programs honour (`DO_NOT_TRACK`,
-  `OTEL_SDK_DISABLED` and others), keeps pydantic from loading plugins, puts Python's own
-  exception hook back where a distribution's crash reporter (apport, ABRT) had put its
-  own, and, where OpenTelemetry is installed, fixes its providers to ones that do
-  nothing. The programs that do the app's work - the screenshot and clipboard tools, the
+- **The switches it knows of are set to off.** As it starts, before anything else is
+  loaded, the app takes out of its environment the variables known to switch telemetry
+  on (`OTEL_…`, `SENTRY_…` and the like), sets the off switches that libraries and
+  programs honour (`DO_NOT_TRACK`, `OTEL_SDK_DISABLED` and others), keeps pydantic from
+  loading plugins, puts Python's own exception hook back where a distribution's crash
+  reporter (apport, ABRT) had put its own, and, where OpenTelemetry is installed, fixes
+  its providers to ones that do nothing. The programs that do the app's work - the screenshot and clipboard tools, the
   desktop's settings, Tinfoil's verifier - start with that environment. What the app opens
   for you - a link in your browser, your mail program - starts with your own, as you set
   it: your settings for your own software are yours.
-- **It refuses to start with telemetry code loaded into it** - one that something on the
-  computer adds to every Python program (a `sitecustomize` module, a `.pth` file, or
-  `PYTHONPATH`) - and says so, rather than run with it.
-- **Nothing that exists to send telemetry is installed with it.** The locks name none,
-  a test holds them to that, and the AppImage build stops if any were in the image.
+- **It refuses to start when known telemetry code was loaded into it first** - code that
+  something on the computer adds to every Python program (a `sitecustomize` module, a
+  `.pth` file, or `PYTHONPATH`) - and says so, rather than run with it.
+- **No known reporting package is installed with it.** The locks name none of the
+  packages known to exist for sending telemetry, a test holds them to that, and the
+  AppImage build stops if one were in the image.
 - **To check:** `run-assistant --probe` (or the AppImage with `--probe`) and
-  **Diagnostics** end with a *Telemetry* line: "none sent, and nothing here can turn any
-  on", or what could.
+  **Diagnostics** end with a *Telemetry* line: "nothing found that would send telemetry;
+  this checks only this copy as it runs", or what it found. The check reports what it
+  can see in the running copy; it can't prove that nothing else on the computer reports.
 
 ## Keys and passwords
 

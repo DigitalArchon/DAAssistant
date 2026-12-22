@@ -295,13 +295,17 @@ def available_tools():
     return {name: shutil.which(name) for name in KNOWN_TOOLS}
 
 
+TELEMETRY_CLEAR = ("nothing found that would send telemetry; this checks only this copy "
+                   "as it runs")
+
+
 def telemetry():
-    """What --probe and Diagnostics say of telemetry: none, and nothing that could turn
-    any on (no_telemetry.problems()), or what could."""
+    """What --probe and Diagnostics say of telemetry: what no_telemetry.problems() found
+    in this process, and how far that sees - only this copy as it runs, not the rest of
+    the computer."""
     from . import no_telemetry
     found = no_telemetry.problems()
-    return ("none sent, and nothing here can turn any on" if not found
-            else "; ".join(found))
+    return TELEMETRY_CLEAR if not found else "; ".join(found)
 
 
 def summary():

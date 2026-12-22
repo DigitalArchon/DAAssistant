@@ -6,7 +6,7 @@ from . import no_telemetry as _no_telemetry  # noqa: E402
 
 _no_telemetry.seal()
 
-__version__ = "4.8.4"
+__version__ = "4.9.0"
 APP_ID = "org.digitalarchon.DAAssistant"
 APP_NAME = "DA Assistant"
 

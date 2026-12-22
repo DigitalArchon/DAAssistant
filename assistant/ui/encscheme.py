@@ -138,19 +138,44 @@ def _on_request(request):
 
 
 def _finish(request, uri, found):
+    """Answers the request, or fails it: one left unanswered leaves its page waiting."""
     try:
         if found is None:
-            request.finish_error(GLib.Error.new_literal(
-                Gio.io_error_quark(), f"Not found: {uri}", int(Gio.IOErrorEnum.NOT_FOUND)))
+            _fail(request, uri, "Not found")
             return
         data, mime = found
-        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
-        if mime == WASM:
-            request.finish_with_response(_with_content_type(stream, len(data), mime))
-        else:
-            request.finish(stream, len(data), mime)
+        if mime == WASM and _finish_with_header(request, uri, data, mime):
+            return
+        request.finish(Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data)),
+                       len(data), mime)
     except Exception as e:  # noqa: BLE001 - its view closed meanwhile, say
         print(f"[enc] {uri} not answered: {e!r}")
+        try:
+            _fail(request, uri, "Not answered")
+        except Exception:  # noqa: BLE001 - nothing more can be done for it
+            pass
+
+
+def _fail(request, uri, what):
+    request.finish_error(GLib.Error.new_literal(
+        Gio.io_error_quark(), f"{what}: {uri}", int(Gio.IOErrorEnum.NOT_FOUND)))
+
+
+def _finish_with_header(request, uri, data, mime):
+    """Answers with the type in a header too, where this WebKitGTK and libsoup can: True
+    if it did. Where they can't (an older one, or an API missing), False, and the
+    request is answered as every other is, with the type alone."""
+    finish_with_response = getattr(request, "finish_with_response", None)
+    if not callable(finish_with_response):
+        return False
+    try:
+        response = _with_content_type(
+            Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data)), len(data), mime)
+        finish_with_response(response)
+        return True
+    except Exception as e:  # noqa: BLE001 - answered without it, below
+        print(f"[enc] {uri}: answered without a Content-Type header ({e!r})")
+        return False
 
 
 def _with_content_type(stream, length, mime):

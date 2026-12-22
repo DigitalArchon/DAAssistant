@@ -248,6 +248,27 @@ WebAssembly.compileStreaming(fetch("enc://flash/ruffle/empty.wasm")).then(
 """
 
 
+class OlderRequest:
+    """A stand-in for WebKit's request before WebKitGTK 2.36, which has no
+    finish_with_response, noting how it was answered."""
+
+    def __init__(self):
+        self.answers = []
+
+    def finish(self, _stream, length, mime):
+        self.answers.append(("finish", length, mime))
+
+    def finish_error(self, error):
+        self.answers.append(("error", error.message))
+
+
+class Answers(OlderRequest):
+    """A stand-in for WebKit's request, noting how it was answered."""
+
+    def finish_with_response(self, response):
+        self.answers.append(("response", type(response).__name__))
+
+
 class WasmReplies(unittest.TestCase):
     """Ruffle compiles its WebAssembly as it arrives (instantiateStreaming), which takes
     only a reply whose Content-Type header says application/wasm; an enc:// reply that
@@ -284,6 +305,38 @@ class WasmReplies(unittest.TestCase):
             encscheme._finish(request, f"enc://flash/ruffle/{name}",
                               encscheme.resolve(f"enc://flash/ruffle/{name}", Dvd(self.ruffle)))
             self.assertEqual(request.answers, [answer], name)
+
+    def _answer_wasm(self, request):
+        uri = "enc://flash/ruffle/empty.wasm"
+        encscheme._finish(request, uri, encscheme.resolve(uri, Dvd(self.ruffle)))
+        return request.answers
+
+    def test_without_the_header_the_webassembly_is_answered_all_the_same(self):
+        # An older WebKitGTK or libsoup, or a missing API: the reply with a header can't be
+        # made. The request is answered as before, with the type alone, not left waiting.
+        for problem in (AttributeError("'gi.repository.WebKit2' object has no attribute "
+                                       "'URISchemeResponse'"),
+                        ValueError("Namespace Soup not available for version 2.4")):
+            with mock.patch.object(encscheme, "_with_content_type", side_effect=problem):
+                self.assertEqual(self._answer_wasm(Answers()),
+                                 [("finish", 8, encscheme.WASM)], repr(problem))
+
+    def test_a_request_that_takes_no_response_is_answered_all_the_same(self):
+        self.assertEqual(self._answer_wasm(OlderRequest()), [("finish", 8, encscheme.WASM)])
+
+    def test_a_request_that_cannot_be_answered_is_failed(self):
+        class Refusing(Answers):
+            def finish(self, _stream, _length, _mime):
+                raise TypeError("finish refused")
+
+            def finish_with_response(self, _response):
+                raise TypeError("finish_with_response refused")
+
+        for name in ("ruffle.js", "empty.wasm"):
+            request = Refusing()
+            uri = f"enc://flash/ruffle/{name}"
+            encscheme._finish(request, uri, encscheme.resolve(uri, Dvd(self.ruffle)))
+            self.assertEqual([kind for kind, *_ in request.answers], ["error"], name)
 
     def test_the_webassembly_compiles_as_it_arrives(self):
         if article_view.WebKit2 is None:

@@ -649,7 +649,10 @@ class TlsServer:
                 return
             try:
                 with self.context.wrap_socket(raw, server_side=True) as conn:
-                    conn.settimeout(2)
+                    # Only so that a broken test doesn't hang: 2 s cut off a client
+                    # held up between the handshake and its request under the full
+                    # run's load, and the request went unanswered.
+                    conn.settimeout(30)
                     data = b""
                     while b"\r\n\r\n" not in data:
                         piece = conn.recv(65536)

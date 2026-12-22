@@ -233,7 +233,8 @@ class ArticlePane(Gtk.Box):
             if article is None:
                 return {"missing": ("Not found", "This article is not in the import.")}
             title, label = article["title"] or "(untitled)", article["library_name"]
-            body = encyclopedia_html.article_body(article, self.encyclopedia.media_path)
+            body = encyclopedia_html.article_body(article, self.encyclopedia.media_path,
+                                                  self.encyclopedia.has_picture)
             text = "\n\n".join(f"{h}\n\n{t}" for h, t in self.encyclopedia.sections(article))
             cite = text_of(citation_of(article["page"]))
             if cite:
@@ -247,7 +248,8 @@ class ArticlePane(Gtk.Box):
             title = assembly["title"] or "Encyclopedia"
             label = "Film or animation" if kind == "film" else "Picture"
             body = ('<div class="assembly-page">'
-                    + encyclopedia_html.assembly_body(assembly, self.encyclopedia.media_path)
+                    + encyclopedia_html.assembly_body(assembly, self.encyclopedia.media_path,
+                                                      self.encyclopedia.has_picture)
                     + "</div>")
             text = assembly["caption"]
         # file:// as the base: WebKit plays the DVD's films only from file addresses.

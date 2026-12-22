@@ -66,15 +66,26 @@ def link_for(href):
     return None
 
 
-def image_for(src):
+def picture_of(src):
+    """The number of the picture an <img> on the DVD shows, or None."""
     found = re.search(r"(?:Thumb|Full)BinaryIdentifier\?binaryId=(\d+)", src or "")
-    return f"enc://image/{found.group(1)}" if found else None
+    return int(found.group(1)) if found else None
+
+
+# What the DVD's alt text calls a film, sound or animation ("Video:Lady Macbeth…",
+# "Map/Interactive:…"), and what an article shows in place of its preview, which is an
+# empty picture on the DVD for every one of them (_Page._stand_in).
+PREVIEW_LABELS = {"video": "▶ Video", "animation": "▶ Animation",
+                  "interactive": "▶ Interactive", "map/interactive": "▶ Interactive map",
+                  "audio": "♪ Audio"}
 
 
 class _Page(HTMLParser):
-    def __init__(self, media_path):
+    def __init__(self, media_path, has_picture=None):
         super().__init__(convert_charrefs=True)
         self.media_path = media_path
+        self.has_picture = has_picture  # None: every picture is taken to be there
+        self.film_link = None       # the stack depth of a link to a film's page
         self.out = []
         self.stack = []             # (source tag, what closes it in the output)
         self.suppress = 0           # inside a <script> or the like, and how deep
@@ -122,6 +133,8 @@ class _Page(HTMLParser):
                     kind = f' title="{html_module.escape(linkwarning.TIP)}"'
                 self._open(tag, f'<a href="{html_module.escape(href)}"{kind}>',
                            "</a>" + linkwarning.after(href))
+                if href.startswith("enc://film/") and self.film_link is None:
+                    self.film_link = len(self.stack)
             else:
                 self.stack.append((tag, ""))
         elif tag in KEEP or tag in RENAME:
@@ -144,12 +157,24 @@ class _Page(HTMLParser):
         if tag in ("br", "hr", "wbr"):
             self.out.append(f"<{tag}>")
         elif tag == "img":
-            src = image_for(attributes.get("src"))
-            if src:
-                alt = html_module.escape(attributes.get("alt") or "")
-                self.out.append(f'<img src="{src}" alt="{alt}">')
+            picture = picture_of(attributes.get("src"))
+            if picture is not None:
+                alt = attributes.get("alt") or ""
+                if self.has_picture is not None and not self.has_picture(picture):
+                    self.out.append(self._stand_in(alt))
+                else:
+                    self.out.append(f'<img src="enc://image/{picture}" '
+                                    f'alt="{html_module.escape(alt)}">')
         elif tag == "embed":
             self._embed(attributes.get("src") or "")
+
+    def _stand_in(self, alt):
+        """What is shown for a picture with nothing in it: what it previews, in the DVD's
+        own word for it, in a box of the page's own."""
+        kind = alt.split(":", 1)[0].strip() if ":" in alt else ""
+        label = (PREVIEW_LABELS.get(kind.casefold())
+                 or ("▶ Play" if self.film_link is not None else kind or "Picture"))
+        return f'<span class="preview">{html_module.escape(label, quote=False)}</span>'
 
     def _embed(self, src):
         name = src.rsplit("/", 1)[-1]
@@ -179,6 +204,8 @@ class _Page(HTMLParser):
         while self.stack:
             if self.spacer is not None and len(self.stack) <= self.spacer:
                 self.spacer = None
+            if self.film_link is not None and len(self.stack) <= self.film_link:
+                self.film_link = None
             open_tag, close = self.stack.pop()
             self.out.append(close)
             if open_tag == tag:
@@ -199,23 +226,24 @@ def _byline(names):
     return f'<div class="contributors">{html_module.escape(byline(names))}</div>'
 
 
-def render(fragment, media_path):
-    """(HTML, how many films and animations) of a piece of a DVD page."""
-    page = _Page(media_path)
+def render(fragment, media_path, has_picture=None):
+    """(HTML, how many films and animations) of a piece of a DVD page. `has_picture`,
+    given, says which of its pictures have anything in them to show."""
+    page = _Page(media_path, has_picture)
     page.feed(with_bylines(fragment, _byline))
     page.close()
     return page.result(), page.media
 
 
-def article_body(article, media_path):
+def article_body(article, media_path, has_picture=None):
     """The article, then its "To cite this page" box, which names the publisher."""
     cite = citation_of(article["page"]).replace('<div id="cite">', '<div class="cite">', 1)
-    return render(body_of(article["page"]) + cite, media_path)[0]
+    return render(body_of(article["page"]) + cite, media_path, has_picture)[0]
 
 
-def assembly_body(assembly, media_path):
+def assembly_body(assembly, media_path, has_picture=None):
     """A picture's, table's or film's page: what the DVD showed when it was clicked."""
-    return render(body_of(assembly["page"]), media_path)[0]
+    return render(body_of(assembly["page"]), media_path, has_picture)[0]
 
 
 CSP = ("default-src 'none'; img-src enc: data:; media-src file:; "
@@ -256,6 +284,12 @@ figure.assembly img {{
   margin: 0 auto; border-radius: 6px;
 }}
 figure.assembly figcaption {{ margin-top: .35em; }}
+span.preview {{
+  display: flex; align-items: center; justify-content: center; min-height: 64px;
+  max-width: 240px; margin: 0 auto; padding: 0 1em; border: 1px solid {border};
+  border-radius: 6px; background: {panel}; font: 600 14px system-ui, sans-serif;
+}}
+a:hover span.preview {{ border-color: {link}; }}
 p.contributors {{
   margin: -.2em 0 1em; font: italic 13px/1.5 system-ui, sans-serif; color: {muted};
 }}

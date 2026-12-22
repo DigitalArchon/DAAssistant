@@ -95,6 +95,16 @@ FILM = page("Zorblax: the crossing", (
     "crossing the glimmer sea.&crarr;(5 sec)</p><br><i>Made-up Films</i></div></center>"))
 ANIMATION = page("Zorblax: humming", (
     '<embed src="file://MEDIA/13.swf"><p>How a zorblax hums.</p>'))
+# An article previewing the animation as the DVD's do: by a picture of the animation's
+# own number, which the DVD keeps as an empty entry (make_dvd), and alt text naming
+# what it previews.
+HUMMING = page("Zorblax humming", (
+    '<h2>Introduction</h2><p><div class="assembly"><a class="asset" href="ebcid:com.'
+    'example.oec2.identifier.MultimediaAssemblyIdentifier?assemblyId=6&type=A"><img '
+    'class="thumb" width="100" height="65" src="ebcid:com.example.oec2.identifier.'
+    'ThumbBinaryIdentifier?binaryId=13" alt="Interactive:How a zorblax hums." /><div '
+    'class="clear">&nbsp;</div></a><ul class="captions"><li class="thumbcap">How a '
+    'zorblax hums.</li></ul></div>Zorblaxes hum at dusk.</p>'))
 
 
 def write_table(root, group, path, values, compress=True):
@@ -128,7 +138,9 @@ def make_dvd(root, articles=None):
             for name, data in write_table(root, "INSTALL_DATA", f"installdb/{table}",
                                           values).items():
                 z.writestr(name, data)
-    for name, data in write_table(root, "IMAGE_DATA", "imagedb/IMAGE", {77: GIF},
+    # 13 is the animation's preview, empty: the DVD has no picture for a film's,
+    # sound's or animation's preview, only an entry with nothing in it.
+    for name, data in write_table(root, "IMAGE_DATA", "imagedb/IMAGE", {77: GIF, 13: b""},
                                   compress=False).items():
         path = os.path.join(root, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -306,7 +318,7 @@ class Import(DvdCase):
         meta = import_dvd(self.dvd, os.path.join(self.data, "b.sqlite"))
         self.assertEqual((meta["EB"], meta["EBI"], meta["EBK"]), (2, 1, 1))
         self.assertEqual((meta["assembly"], meta["multimediaassembly"]), (1, 2))
-        self.assertEqual((meta["images"], meta["media"]), (1, 2))
+        self.assertEqual((meta["images"], meta["media"]), (2, 2))
 
     def test_an_article_keeps_its_page_title_summary_and_picture(self):
         article = self.imported().article(1)
@@ -1406,6 +1418,42 @@ class ViewerPages(unittest.TestCase):
             '<a href="annotate:viewNotes">notes</a><img src="img/icon.png">', self.media)
         self.assertEqual(html, "<p>kept</p>notes")
 
+    def test_an_empty_preview_says_what_it_previews(self):
+        """The DVD's previews of films, sounds and animations are empty pictures, which
+        WebKit drew as its broken-picture icon."""
+        ebcid = "ebcid:com.example.oec2.identifier."
+
+        def preview(identifier, assembly, picture, alt):
+            return (f'<div class="assembly"><a class="asset" href="{ebcid}{identifier}?'
+                    f'assemblyId={assembly}&type=A"><img class="thumb" src="{ebcid}Thumb'
+                    f'BinaryIdentifier?binaryId={picture}" alt="{alt}" /></a></div>')
+
+        html, _films = encyclopedia_html.render(
+            preview("MultimediaAssemblyIdentifier", 6, 13, "Map/Interactive:Where they hum.")
+            + preview("MultimediaAssemblyIdentifier", 7, 14, "Audio:A hum.")
+            + preview("MultimediaAssemblyIdentifier", 8, 15, "Video:The crossing.")
+            + preview("MultimediaAssemblyIdentifier", 9, 16, "INTERACTIVE:Hum along.")
+            + preview("MultimediaAssemblyIdentifier", 10, 17, "Zorblaxes humming.")
+            + preview("MultimediaAssemblyIdentifier", 11, 77, "Video:Filmed at rest.")
+            + preview("AssemblyIdentifier", 5, 18, "A zorblax.")
+            + preview("AssemblyIdentifier", 5, 19, "Photo&lt;b&gt;:A zorblax."),
+            self.media, lambda picture: picture == 77)
+        self.assertIn('<a href="enc://film/6" class="asset"><span class="preview">'
+                      "▶ Interactive map</span></a>", html)
+        self.assertIn('<span class="preview">♪ Audio</span>', html)
+        self.assertIn('<span class="preview">▶ Video</span>', html)
+        self.assertIn('<span class="preview">▶ Interactive</span>', html)
+        # A film's preview naming nothing still plays; a picture's still says so - the
+        # film's link is over by then.
+        self.assertIn('<a href="enc://film/10" class="asset"><span class="preview">▶ Play'
+                      "</span></a>", html)
+        self.assertIn('<a href="enc://assembly/5" class="asset"><span class="preview">'
+                      "Picture</span></a>", html)
+        self.assertIn('<span class="preview">Photo&lt;b&gt;</span>', html)
+        # A picture with something in it is drawn as before.
+        self.assertIn('<img src="enc://image/77" alt="Video:Filmed at rest.">', html)
+        self.assertEqual(html.count("<img"), 1)
+
     def test_films_play_in_place_and_animations_open_their_own_window(self):
         html, films = encyclopedia_html.render(
             '<embed src="file://MEDIA/12.flv"><embed src="file://MEDIA/9.mp3">'
@@ -1423,6 +1471,27 @@ class ViewerPages(unittest.TestCase):
         self.assertIn("default-src 'none'", document)
         self.assertNotIn("script-src", encyclopedia_html.CSP)
         self.assertIn("<h1>T&lt;</h1>", document)
+
+
+class Previews(DvdCase):
+    def test_an_empty_picture_is_known_from_the_index_alone(self):
+        encyclopedia = self.imported()
+        shutil.rmtree(os.path.join(self.dvd, "IMAGE_DATA"))     # not read: it may be on a share
+        self.assertTrue(encyclopedia.has_picture(77))
+        self.assertFalse(encyclopedia.has_picture(13))
+        self.assertFalse(encyclopedia.has_picture(404))
+
+    def test_the_article_pane_shows_what_an_empty_preview_previews(self):
+        from assistant.ui import article_view
+        shutil.rmtree(self.dvd)
+        os.makedirs(self.dvd)
+        make_dvd(self.dvd, {"EB": {1: HUMMING}, "EBI": {101: STUDENT}, "EBK": {201: KIDS}})
+        pane = article_view.ArticlePane(encyclopedia=self.imported())
+        self.addCleanup(pane.destroy)
+        body = pane._page("article", 1)["body"]
+        self.assertIn('<a href="enc://film/6" class="asset"><span class="preview">'
+                      "▶ Interactive</span></a>", body)
+        self.assertNotIn("enc://image/13", body)
 
 
 class Scheme(DvdCase):

@@ -1693,6 +1693,14 @@ class Encyclopedia:
             return None
         return data, _sniff(data)
 
+    def has_picture(self, ident):
+        """Whether picture `ident` has anything in it, by the import's index alone - the
+        DVD folder, which may be on a share, is not read. The DVD keeps an entry for the
+        preview of every film, sound and animation an article shows, and every one of
+        them is empty: drawn as a picture, WebKit showed its broken-picture icon."""
+        rows = self._query("SELECT length FROM images WHERE id = ?", (int(ident),))
+        return bool(rows) and rows[0][0] > 0
+
     def media_path(self, name):
         """The file a film, sound or animation is in, or None."""
         rows = self._query("SELECT path FROM media WHERE name = ?", (name,))

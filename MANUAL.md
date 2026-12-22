@@ -1027,7 +1027,9 @@ their place: they wait at the top of **Results**, which opens, each a search of 
 to choose. Those words are gathered the first time a search needs them, a few seconds
 once a run, and the status line says so meanwhile. A word found only in the body of
 articles, never in a title, a heading or an opening, is not offered as a spelling.
-Flash animations open in a window of their own.
+The DVD has no preview picture for its films, sounds and animations, so an article
+shows a box saying what each one is - **▶ Video**, **♪ Audio**, **▶ Interactive** -
+and clicking it opens it. Flash animations open in a window of their own.
 
 If you copy a name or title of up to six words, **Search Encyclopedia** selects it
 in the search box. Press Enter to search or type to replace it.

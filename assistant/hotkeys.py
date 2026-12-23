@@ -48,6 +48,7 @@ ACTIONS = [
     ("look_up_word", "Look up word", "<Control><Shift>6"),
     ("search_encyclopedia", "Search Encyclopedia", "<Control><Shift>7"),
     ("ask_encyclopedia", "Ask Encyclopedia", "<Control><Shift>8"),
+    ("ask_notes", "Ask Your Notes", "<Control><Shift>0"),
 ]
 
 # The user's own actions (Settings > Actions, config.custom_actions): a prompt applied
@@ -61,10 +62,12 @@ ACTIONS += [(name, f"Your action {n}", None) for n, name in enumerate(CUSTOM_ACT
 
 # Only for those with the encyclopedia DVD: see config.encyclopedia_enabled.
 ENCYCLOPEDIA_ACTIONS = ("search_encyclopedia", "ask_encyclopedia")
+# Only for those with DA Notesnook Unofficial: see config.notesnook_enabled.
+NOTES_ACTIONS = ("ask_notes",)
 
 # What versions before Settings > Shortcuts bound, which an existing install keeps.
 LEGACY_KEYS = {name: key for name, _, key in ACTIONS
-               if key and name != "ask_anything"}
+               if key and name not in ("ask_anything", *NOTES_ACTIONS)}
 
 LABELS = {name: label for name, label, _ in ACTIONS}
 
@@ -99,14 +102,25 @@ def labels(config):
     return out
 
 
+def switched_off(config):
+    """{action's name: what has to be on for it} for the actions that are not offered
+    now: the encyclopedia's, and Ask Your Notes, are for those who have what they need."""
+    off = {}
+    if not getattr(config, "encyclopedia_enabled", False):
+        off.update(dict.fromkeys(ENCYCLOPEDIA_ACTIONS, "the encyclopedia"))
+    if not getattr(config, "notesnook_enabled", False):
+        off.update(dict.fromkeys(NOTES_ACTIONS, "Notesnook"))
+    return off
+
+
 def enabled_actions(config):
-    """ACTIONS less the encyclopedia's while it is turned off, so that its keys are not
-    taken from other programs by someone without the DVD - and less the slots for the
+    """ACTIONS less those switched off (switched_off), so that their keys are not taken
+    from other programs by someone without the DVD, say - and less the slots for the
     user's own actions that hold none, the rest under their own names."""
-    on = bool(getattr(config, "encyclopedia_enabled", False))
+    off = switched_off(config)
     named, defined = labels(config), custom_defined(config)
     return [(name, named[name], key) for name, _label, key in ACTIONS
-            if (on or name not in ENCYCLOPEDIA_ACTIONS)
+            if name not in off
             and (name not in CUSTOM_ACTIONS or name in defined)]
 
 

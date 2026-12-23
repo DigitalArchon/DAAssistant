@@ -2639,7 +2639,7 @@ class RenamedActionsReachTheDesktop(TempDir):
         app.notify = lambda message, urgency="low": None
         for name in ("_warm_catalogue", "_refresh_reviews", "_sync_privacy_item",
                      "_make_open_windows_private", "_release_privacy_holds",
-                     "_sync_encyclopedia_items", "_sync_custom_items",
+                     "_sync_optional_items", "_sync_custom_items",
                      "_refresh_menu_keys"):
             setattr(app, name, lambda: None)
         dialog = mock.Mock()

@@ -178,7 +178,7 @@ class ShortcutsPage(Gtk.Box):
 
         grid = Gtk.Grid(row_spacing=6, column_spacing=10)
         self.pack_start(grid, False, False, 0)
-        encyclopedia = bool(getattr(config, "encyclopedia_enabled", False))
+        off = hotkeys.switched_off(config)
         # The user's own actions only once they are defined, under their own names: a
         # new one gets its row when Settings is opened again after saving it.
         named, defined = hotkeys.labels(config), hotkeys.custom_defined(config)
@@ -203,9 +203,9 @@ class ShortcutsPage(Gtk.Box):
             note.get_style_context().add_class("dim-label")
             self.notes[name] = note
             grid.attach(note, 3, row, 1, 1)
-            if name in hotkeys.ENCYCLOPEDIA_ACTIONS and not encyclopedia:
+            if name in off:
                 title.set_sensitive(False)
-                note.set_text("Bound only while the encyclopedia is on")
+                note.set_text(f"Bound only while {off[name]} is on")
         self._show_problems()
 
         self.hint = Gtk.Label(xalign=0, wrap=True, max_width_chars=80)

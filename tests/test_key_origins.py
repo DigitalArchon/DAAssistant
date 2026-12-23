@@ -189,7 +189,7 @@ class SettingsAsks(Case):
         app.notices = []
         app.notify = lambda message, urgency="low": app.notices.append(message)
         for name in ("_warm_catalogue", "_refresh_reviews", "_settings_changed_in_chats",
-                     "_sync_privacy_item", "_sync_encyclopedia_items", "_sync_custom_items",
+                     "_sync_privacy_item", "_sync_optional_items", "_sync_custom_items",
                      "_refresh_menu_keys", "_release_privacy_holds",
                      "_make_open_windows_private"):
             setattr(app, name, lambda *a, **k: None)

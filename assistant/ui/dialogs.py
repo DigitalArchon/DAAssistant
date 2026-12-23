@@ -769,6 +769,9 @@ class SettingsDialog(Gtk.Dialog):
         notebook.append_page(self._roomy(self._build_search()), Gtk.Label(label="Web search"))
         notebook.append_page(self._roomy(self._build_reference()),
                              Gtk.Label(label="Reference"))
+        from .notesnook_page import NotesnookPage
+        self.notesnook_page = NotesnookPage(config, self._combo, self._label)
+        notebook.append_page(self._roomy(self.notesnook_page), Gtk.Label(label="Notesnook"))
         from .shortcuts import ShortcutsPage
         notebook.append_page(self._scrolled(self._build_actions()),
                              Gtk.Label(label="Actions"))
@@ -2310,6 +2313,7 @@ class SettingsDialog(Gtk.Dialog):
         out["debug_save_captures"] = self.debug_captures.get_active()
         out["hotkey_mode"] = self.hotkey_mode.get_active_id() or "auto"
         out.update(self.shortcuts_page.values())
+        out.update(self.notesnook_page.values())
         out["max_tokens"] = int(self.max_tokens.get_value())
         out["proxy"] = self.proxy_entry.get_text().strip()
         out["prompt_caching"] = self.prompt_caching.get_active_id() or "off"

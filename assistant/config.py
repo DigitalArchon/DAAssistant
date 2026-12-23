@@ -161,6 +161,20 @@ DEFAULTS = {
     # encyclopedia is preferred, and who the answer is written for.
     "encyclopedia_strict": True,
     "encyclopedia_audience": "adult",
+    # DA Notesnook Unofficial on this computer: conversations saved to it with one click,
+    # and Ask Your Notes (assistant/notesnook.py). Off, there is no button, no menu item
+    # and no hotkey, and nothing is asked of it.
+    "notesnook_enabled": False,
+    # The key it gives this app, kept in the keychain (OWN_SECRETS).
+    "notesnook_key": "",
+    # The notebook conversations are saved to, by its id; empty: the one Notesnook's own
+    # access profile names.
+    "notesnook_notebook": "",
+    # Ask Your Notes sends what it finds in the notes to Privacy Mode's models only,
+    # Privacy Mode on or off, unless this is on: then to whichever models are in use.
+    "notes_any_model": False,
+    # As encyclopedia_strict, for Ask Your Notes.
+    "notes_strict": True,
     # How tall the chat window's message box was last dragged, in pixels; 0 until it has
     # been. See ChatWindow._build_splitter.
     "chat_prompt_height": 0,
@@ -212,6 +226,12 @@ SECRETS = ("api_key", "openrouter_api_key", "custom_api_key", "anthropic_api_key
 # The provider each key is for: where its address is (providers.Kind.url_key, or its
 # fixed address), and what it is called.
 KEYED = {kind.key_key: kind for kind in providers.KINDS.values() if kind.key_key}
+
+# Kept in the keychain as SECRETS are, but sent to no address: Notesnook's key goes over a
+# local socket of this user's (notesnook.py). So none of what is recorded of where a key
+# may go is recorded of it.
+OWN_SECRETS = ("notesnook_key",)
+IN_KEYCHAIN = SECRETS + OWN_SECRETS
 
 # Settings that are addresses, which may have a user name and password written into
 # them: a proxy that asks for them, an endpoint or a model server behind a password.
@@ -450,7 +470,7 @@ class Config:
         for warning in self.load_warnings:
             print(f"[config] {warning}")
         # A key written into the file by an older version, to be moved to the keychain.
-        loose = {key: on_disk.pop(key) for key in SECRETS if on_disk.get(key)}
+        loose = {key: on_disk.pop(key) for key in IN_KEYCHAIN if on_disk.get(key)}
         object.__setattr__(self, "_loose", set(loose.values()))
         values.update(on_disk)
         if on_disk and "hotkeys" not in on_disk:
@@ -470,7 +490,7 @@ class Config:
         moved = False
         self.keychain_error = None
         kept = object.__getattribute__(self, "_kept")
-        for key in SECRETS:
+        for key in IN_KEYCHAIN:
             try:
                 stored = self.keychain.get(key) or ""
             except KeychainError as e:
@@ -688,7 +708,7 @@ class Config:
         self.keychain_error = None
         found, moved = {}, False
         try:
-            for key in SECRETS:
+            for key in IN_KEYCHAIN:
                 value = getattr(self, key, "") or ""
                 if value != kept.get(key, "") and value not in loose:
                     # Changed since, and not taken: what the user asked for.
@@ -824,7 +844,7 @@ class Config:
             # ran - then a zoom or a tray click - turned Privacy Mode off and sent every
             # model back to NanoGPT's, there and then, without a word.
             on_disk = {key: value for key, value in self.as_dict().items()
-                       if key not in SECRETS and value is not None}
+                       if key not in IN_KEYCHAIN and value is not None}
         merged.update(on_disk)
         for key in dirty:
             merged[key] = getattr(self, key)
@@ -841,7 +861,7 @@ class Config:
         # it there, the keychain cannot take it, and deleting it would lose it - which a
         # Settings save about something else entirely used to do. A key typed in this
         # session is never written to the file; it is used until the app quits.
-        changed = {key: getattr(self, key) for key in SECRETS if key in dirty}
+        changed = {key: getattr(self, key) for key in IN_KEYCHAIN if key in dirty}
         # An address with a password goes to the keychain whole; one without takes out
         # the password kept for what it was.
         for key in ADDRESSES:
@@ -856,7 +876,7 @@ class Config:
             refused = e
         kept = object.__getattribute__(self, "_kept")
         loose = object.__getattribute__(self, "_loose")
-        for key in SECRETS:
+        for key in IN_KEYCHAIN:
             merged.pop(key, None)
             value = getattr(self, key, "") or ""
             if value and kept.get(key) != value and value in loose:
@@ -878,7 +898,7 @@ class Config:
             for key, value in merged.items():
                 if key in ADDRESSES:
                     value = self._address(key, value)
-                if key not in SECRETS and key not in pending:
+                if key not in IN_KEYCHAIN and key not in pending:
                     setattr(self, key, value)
         finally:
             object.__setattr__(self, "_loading", False)

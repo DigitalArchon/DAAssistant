@@ -714,11 +714,33 @@ def lookup_html(lookup, hidden=0):
 # The three encyclopedias on the DVD, as search results and sources name them.
 EDITION_NAMES = {"EB": "Encyclopedia", "EBI": "Student Encyclopedia",
                  "EBK": "Elementary Encyclopedia"}
+# What an answer's sources are called, and said of: Ask Encyclopedia's, and Ask Your
+# Notes'.
+ENCYCLOPEDIA_SOURCES = {
+    "heading": "Encyclopedia sources",
+    "limited": "The encyclopedia has little on this question, even after a second search. "
+               "Strict keeps the answer to what it has; switch Strict off for a fuller "
+               "one, with what is not from the encyclopedia set apart.",
+    "foot": "From the 2015 encyclopedia DVD."}
+NOTES_SOURCES = {
+    "heading": "From your notes",
+    "limited": "Your notes say little on this question, even after a second search. Strict "
+               "keeps the answer to what they say; switch Strict off for a fuller one, with "
+               "what is not from your notes set apart.",
+    "foot": "Click a note to open it in Notesnook.",
+    "copied": "From your notes in Notesnook."}      # the foot, where there is no click
 # Contributors named beside a source before the rest become "and 20 others".
 BYLINE_NAMES = 3
 # Under an answer with no quotation of the passages in it to check.
 NOTHING_CHECKED = ("Quotations checked against the passages: none - nothing in this "
                    "answer was checked word for word.")
+
+
+def edition(passage):
+    """What a passage's source is, beside its title: which encyclopedia, or for a note,
+    where it is and how old."""
+    return EDITION_NAMES.get(passage["library"], "") or (
+        "" if passage["library"] else passage.get("library_name") or "")
 
 
 def check_where(check):
@@ -731,8 +753,10 @@ def check_where(check):
     return "not found in any passage"
 
 
-def sources_html(passages, cited, turn, checks=None, limited=False):
-    """The encyclopedia passages an Ask Encyclopedia answer was given, under it.
+def sources_html(passages, cited, turn, checks=None, limited=False,
+                 said=ENCYCLOPEDIA_SOURCES):
+    """The passages an Ask Encyclopedia answer was given, under it - or an Ask Your Notes
+    one, with `said` its own words for them.
 
     Those it cited, by their numbers - each a link that opens the article in Search
     Encyclopedia at what was quoted from it - the rest folded away; the result of
@@ -747,7 +771,7 @@ def sources_html(passages, cited, turn, checks=None, limited=False):
               f'{html.escape(byline(names, most=BYLINE_NAMES))}</span>' if names else "")
         return (f'<li value="{number}"><a href="enc://cite/{int(turn)}/{number}">'
                 f'{html.escape(passage["title"])}</a> › {html.escape(passage["heading"])}'
-                f'<span class="edition">{EDITION_NAMES.get(passage["library"], "")}'
+                f'<span class="edition">{html.escape(edition(passage))}'
                 f'</span>{by}</li>')
 
     def tile(address, image, label, caption, credit):
@@ -763,10 +787,7 @@ def sources_html(passages, cited, turn, checks=None, limited=False):
     rest = [(n, p) for n, p in numbered if (n, p) not in used]
     parts = []
     if limited:
-        parts.append('<p class="lookup-note">The encyclopedia has little on this question, '
-                     "even after a second search. Strict keeps the answer to what it "
-                     "has; switch Strict off for a fuller one, with what is not from "
-                     "the encyclopedia set apart.</p>")
+        parts.append(f'<p class="lookup-note">{html.escape(said["limited"])}</p>')
     parts.append(f'<ol class="sources">{"".join(item(n, p) for n, p in used)}</ol>')
     if rest:
         parts.append(f'<details class="sources-more"><summary>Also found ({len(rest)})'
@@ -810,8 +831,8 @@ def sources_html(passages, cited, turn, checks=None, limited=False):
                                   film.get("credit") or ""))
     if tiles:
         parts.append(f'<div class="gallery">{"".join(tiles[:12])}</div>')
-    parts.append('<p class="lookup-note">From the 2015 encyclopedia DVD.</p>')
-    return (f'<div class="turn lookup"><div class="role">Encyclopedia sources</div>'
+    parts.append(f'<p class="lookup-note">{html.escape(said["foot"])}</p>')
+    return (f'<div class="turn lookup"><div class="role">{html.escape(said["heading"])}</div>'
             f'<div class="bubble">{"".join(parts)}</div></div>')
 
 

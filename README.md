@@ -15,7 +15,7 @@ Chutes, Tinfoil, an Ollama server of your own, or any other OpenAI-compatible ch
 
 ## What it does
 
-Eight operations, from the tray menu or a global shortcut you choose:
+Nine operations, from the tray menu or a global shortcut you choose:
 
 | Action | Suggested key | What it does |
 |---|---|---|
@@ -27,6 +27,7 @@ Eight operations, from the tray menu or a global shortcut you choose:
 | Look up word | `Ctrl+Shift+6` | Every entry your own dictionaries (DSL, StarDict) have for a word |
 | Search Encyclopedia | `Ctrl+Shift+7` | Read your encyclopedia DVD - [off by default](#the-encyclopedia) |
 | Ask Encyclopedia | `Ctrl+Shift+8` | Answers from the encyclopedia, citing it, and flags quotations not found in it word for word - [off by default](#the-encyclopedia) |
+| Ask Your Notes | `Ctrl+Shift+0` | Answers from your own notes in Notesnook, citing them - [off by default](#notesnook) |
 
 **Ask anything**, at the top of the tray menu, opens a chat with nothing captured, to
 type into straight away (suggested key `Ctrl+Shift+9`). **Your own actions** - a prompt
@@ -181,6 +182,21 @@ windows is simply to make it easy to read your own DVD on Linux, without needing
 or a virtual machine to run the program it came with. None of the DVD's content is part
 of this app; it is read from your copy. Setting it up is described under
 [Search Encyclopedia and Ask Encyclopedia](MANUAL.md#search-encyclopedia-and-ask-encyclopedia).
+
+## Notesnook
+
+With [DA Notesnook Unofficial](https://github.com/DigitalArchon/notesnook-versioningsync),
+an unofficial fork of the Notesnook desktop app, on the same computer (3.4.15-2 or later):
+
+- **Save to Notesnook**, a button in every chat, keeps the whole conversation as a note,
+  pictures included, with one click. Saved again, the same note is updated.
+- **Ask Your Notes** answers a question from your notes, with links that open the notes
+  it used. What it finds in them goes only to Privacy Mode's attested models, unless you
+  allow others.
+
+Both are off until you turn them on in **Settings > Notesnook**. In Notesnook you choose
+which notes DA Assistant may read, and where it may save. Setting it up is described under
+[Notesnook](MANUAL.md#notesnook-saving-chats-and-asking-your-notes).
 
 ## Help
 

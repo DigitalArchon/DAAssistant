@@ -59,7 +59,6 @@ class TheActionIsGone(unittest.TestCase):
         self.assertNotIn(GONE, hotkeys.action_names())
         self.assertNotIn(GONE, hotkeys.LABELS)
         self.assertNotIn(GONE, hotkeys.LEGACY_KEYS)
-        self.assertNotIn("<Control><Shift>0", [key for _n, _l, key in hotkeys.ACTIONS])
         self.assertEqual(RETIRED_ACTIONS, {GONE: "Translate selected text"})
 
     def test_reading_the_highlighted_text_stays_for_the_users_own_actions(self):

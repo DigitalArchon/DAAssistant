@@ -46,7 +46,11 @@ SUBPROCESS_SPAWN = re.compile(r"subprocess\.(run|Popen|call|check_call|check_out
 NOT_HOST_SPAWNS = {("assistant/procs.py", "env"), ("assistant/disk.py", "{}"),
                    # The app's own Python, running Tinfoil's V3 verifier (tinfoil_v3.py),
                    # given only the environment it is handed: none of this one's.
-                   ("assistant/tinfoil_v3.py", "dict(environment or {})")}
+                   ("assistant/tinfoil_v3.py", "dict(environment or {})"),
+                   # Notesnook, which the user goes on using: its callers give it
+                   # hostenv.user_env() (tests/test_notesnook.py), as notesnook.py has
+                   # nothing of the app's in it.
+                   ("assistant/notesnook.py", "env")}
 OTHER_SPAWN = re.compile(r"os\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*)"
                          r"|GLib\.spawn\w*|Gio\.Subprocess(\.\w+)?")
 

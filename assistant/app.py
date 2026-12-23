@@ -14,8 +14,9 @@ from .capture import CANCELLED, CaptureManager
 from .config import Config
 from . import keychain
 from .keychain import KeychainError
-from .hotkeys import (ACTIONS, CUSTOM_ACTIONS, ENCYCLOPEDIA_ACTIONS, HotkeyManager,
-                      custom_defined, labels as action_labels, migrate as migrate_hotkeys)
+from .hotkeys import (ACTIONS, CUSTOM_ACTIONS, ENCYCLOPEDIA_ACTIONS, NOTES_ACTIONS,
+                      HotkeyManager, custom_defined, labels as action_labels,
+                      migrate as migrate_hotkeys, switched_off)
 from .llm import LLMClient, LLMError
 from .reference.encyclopedia import Encyclopedia
 from .reference.dictionaries import Library
@@ -312,14 +313,11 @@ class Assistant:
     def _build_menu(self):
         menu = Gtk.Menu()
         self._action_items = {}
-        self._encyclopedia_items = []
         for name, label, _suggested in ACTIONS:
             item = Gtk.MenuItem(label=label)
             item.connect("activate", lambda _w, n=name: self.dispatch(n))
             menu.append(item)
             self._action_items[name] = item
-            if name in ENCYCLOPEDIA_ACTIONS:
-                self._encyclopedia_items.append(item)
             if name == "ask_anything":
                 # First, and on its own: a conversation with nothing captured.
                 menu.append(Gtk.SeparatorMenuItem())
@@ -352,7 +350,7 @@ class Assistant:
         menu.append(quit_item)
 
         menu.show_all()
-        self._sync_encyclopedia_items()
+        self._sync_optional_items()
         self._sync_custom_items()
         return menu
 
@@ -399,9 +397,12 @@ class Assistant:
                 item.set_label(named[name])
                 item.set_visible(name in defined)
 
-    def _sync_encyclopedia_items(self):
-        for item in self._encyclopedia_items:
-            item.set_visible(bool(self.config.encyclopedia_enabled))
+    def _sync_optional_items(self):
+        """The encyclopedia's items and Ask Your Notes, in the menu while they are on."""
+        off = switched_off(self.config)
+        for name in (*ENCYCLOPEDIA_ACTIONS, *NOTES_ACTIONS):
+            if name in self._action_items:
+                self._action_items[name].set_visible(name not in off)
 
     # ---- helpers ----------------------------------------------------------
 
@@ -579,6 +580,7 @@ class Assistant:
             "look_up_word": self.look_up_word,
             "search_encyclopedia": self.search_encyclopedia,
             "ask_encyclopedia": self.ask_encyclopedia,
+            "ask_notes": self.ask_notes,
             "settings": self.show_settings,
             "diagnostics": self.show_diagnostics,
             **{name: (lambda n=name: self.run_custom_action(n)) for name in CUSTOM_ACTIONS},
@@ -589,6 +591,10 @@ class Assistant:
         if action in ENCYCLOPEDIA_ACTIONS and not self.config.encyclopedia_enabled:
             # A desktop binding installed while it was on, or --action by hand.
             self.notify("The encyclopedia is off - turn it on in Settings > Reference",
+                        urgency="normal")
+            return False
+        if action in NOTES_ACTIONS and not self.config.notesnook_enabled:
+            self.notify("Notesnook is off - turn it on in Settings > Notesnook",
                         urgency="normal")
             return False
         handler()
@@ -1276,6 +1282,39 @@ class Assistant:
         AskEncyclopediaWindow(self, self.encyclopedia, privacy=privacy,
                               question=self._from_clipboard(a_question))
 
+    def ask_notes(self):
+        """Ask a question and have it answered from the user's own notes in Notesnook,
+        planned, searched, checked and quoted as Ask Encyclopedia does it
+        (ui/notes_windows.py). What is sent is the question and the passages found, to a
+        private model, whether Privacy Mode is on or not, unless Settings > Notesnook
+        allows any (_start_notes_privacy)."""
+        if not self.config.notesnook_key:
+            self.notify("Add Notesnook's key in Settings > Notesnook first",
+                        urgency="normal")
+            self.show_settings()
+            return
+        privacy = self._start_notes_privacy()
+        if privacy is False:
+            return
+        from .ui.notes_windows import AskNotesWindow
+        AskNotesWindow(self, privacy=privacy, question=self._from_clipboard(a_question))
+
+    def _start_notes_privacy(self):
+        """_start_privacy for Ask Your Notes, which is private even with Privacy Mode off."""
+        if self.config.privacy_mode or self.config.notes_any_model:
+            return self._start_privacy((self._answer_role(),))
+        try:
+            return privacy_module.PrivacySession.start(
+                self.config.detached(privacy_mode=True), uses=(self._answer_role(),),
+                wait=False)
+        except privacy_module.PrivacyError as e:
+            why = str(e).removesuffix(" Nothing was sent.").removeprefix(
+                "Privacy Mode is on, but ")
+            self.notify(f"Ask Your Notes sends your notes to private models only: {why} "
+                        f"Choose one in Settings > Privacy, or allow other models in "
+                        f"Settings > Notesnook.", urgency="normal")
+            return False
+
     @staticmethod
     def _from_clipboard(pick):
         """Filter clipboard text with `pick` before filling a search or message box.
@@ -1355,7 +1394,7 @@ class Assistant:
                 # to another server goes there only if the answer is Yes.
                 follows, declined = self._ask_keys_follow(values, dialog)
                 before = (self.config.hotkey_mode, dict(self.config.hotkeys or {}),
-                          self.config.encyclopedia_enabled, action_labels(self.config))
+                          switched_off(self.config), action_labels(self.config))
                 was_private = bool(self.config.privacy_mode)
                 # Only what changed: a setting set is one save() may write over whatever
                 # the file says now, and a key set is one the keyring is asked to take -
@@ -1400,7 +1439,7 @@ class Assistant:
                     self._make_open_windows_private()
                 elif was_private:
                     self._release_privacy_holds()
-                self._sync_encyclopedia_items()
+                self._sync_optional_items()
                 self._sync_custom_items()
                 self._refresh_menu_keys()
                 # Only when they changed: tearing the grabs down, asking the portal
@@ -1409,7 +1448,7 @@ class Assistant:
                 # encyclopedia's two keys come and go with it, and the user's own
                 # actions' names are what the desktop shows each of theirs under.
                 after = (self.config.hotkey_mode, dict(self.config.hotkeys or {}),
-                         self.config.encyclopedia_enabled, action_labels(self.config))
+                         switched_off(self.config), action_labels(self.config))
                 if after != before:
                     self.hotkeys.stop()
                     self.hotkeys.start()

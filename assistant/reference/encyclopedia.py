@@ -115,10 +115,11 @@ _DASHES = "‐‑‒–—―−"
 _PLAIN = str.maketrans({**dict.fromkeys(_QUOTE_MARKS, " "),
                         **dict.fromkeys(_DASHES, "-")})
 _SPACED_DASH = re.compile(r" ?- ?")
-# Where an answer that is not Strict puts what is not from the encyclopedia (see
-# prompts.ask_encyclopedia_rules): a line of its own - a Markdown heading, in bold,
-# or plain - beginning with these words.
-_OWN_KNOWLEDGE = re.compile(r"^([ \t>#*_]*)not from the encyclopa?edia\b[^\n]{0,40}$",
+# Where an answer that is not Strict puts what is not from the encyclopedia, or not from
+# the user's notes (see prompts.ask_encyclopedia_rules and ask_notes_rules): a line of
+# its own - a Markdown heading, in bold, or plain - beginning with these words.
+_OWN_KNOWLEDGE = re.compile(r"^([ \t>#*_]*)not from (?:the encyclopa?edia|(?:your|my|the)"
+                            r" notes)\b[^\n]{0,40}$",
                             re.I | re.M)
 # What can end that section: a Markdown heading (its level), a line all in bold, or a
 # rule across the page.

@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote
 from .. import collector, errors, gtkcompat, webkitguard
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from . import (bubbles, find, keys, lookups, markdown_html,
+from . import (bubbles, find, keys, lookups, markdown_html, notesaving,
                screenshot as screenshot_view, webpolicy)
 from .. import (atomic, attachments, levels, models as catalogue,
                 privacy as privacy_module, prompts, providers, recentguard, websearch)
@@ -572,6 +572,9 @@ class ChatWindow(Gtk.Window):
         save.connect("clicked", self._on_save_markdown)
         header.pack_end(save)
 
+        self.notes = notesaving.NoteKeeper(self)
+        header.pack_end(self.notes.button)
+
         # "Search the web", by the message box (_build_input), named as the compose
         # dialogs name it (dialogs.web_search_toggle): until Dec 2026 it was an
         # unlabelled magnifier in the header, which did not read as an option, and in a
@@ -853,6 +856,7 @@ class ChatWindow(Gtk.Window):
             return
         self._sync_model_display()
         self._sync_search_toggle()
+        self.notes.sync()
 
     # Why "Search the web" is greyed in a private conversation.
     PRIVATE_SEARCH = ("Off in Privacy Mode: a search would send your question to the "
@@ -1457,7 +1461,8 @@ class ChatWindow(Gtk.Window):
         attach.connect("clicked", lambda _w: self._choose_attachments())
         row.pack_start(attach, False, False, 0)
         row.pack_start(self.search_toggle, False, False, 0)
-        hint = Gtk.Label(label="Enter to send  ·  Shift+Enter for a new line", xalign=0)
+        hint = self.hint = Gtk.Label(
+            label="Enter to send  ·  Shift+Enter for a new line", xalign=0)
         hint.get_style_context().add_class("toolbar-hint")
         row.pack_start(hint, False, False, 0)
         row.pack_start(Gtk.Box(), True, True, 0)
@@ -1477,6 +1482,7 @@ class ChatWindow(Gtk.Window):
         self.undo_button.connect("clicked", lambda _w: self._undo_clear())
         self.undo_button.set_no_show_all(True)
         row.pack_start(self.undo_button, False, False, 0)
+        row.pack_start(self.notes.open_button, False, False, 0)
 
         self.again_button = Gtk.Button.new_with_label("Ask again with…")
         self.again_button.set_tooltip_text(
@@ -2114,6 +2120,7 @@ class ChatWindow(Gtk.Window):
         import threading
 
         self._replacing = list(replacing)
+        self.notes.forget()
         self._resume_following()
         # The first request's preflight, kept until it has done its work
         # (_apply_preflight); follow-ups are plain text turns. One that failed, or was
@@ -2507,7 +2514,7 @@ class ChatWindow(Gtk.Window):
             cancel.set()                    # what the lookup brings later is let go of
             self._looking = False
             if self._cancel is None:
-                self.stop_button.hide()
+                self.stop_button.set_visible(self.notes.busy)
             errors.record(f"Dictionary lookup ended, the folder not answering: {error!r}")
             self.status.set_text(f"Lookup failed: {errors.describe(error)}")
 
@@ -2531,7 +2538,7 @@ class ChatWindow(Gtk.Window):
         cancel.set()
         self._looking = False
         if self._cancel is None:
-            self.stop_button.hide()
+            self.stop_button.set_visible(self.notes.busy)
         self.status.set_text("Lookup stopped")
         return True
 
@@ -2561,7 +2568,7 @@ class ChatWindow(Gtk.Window):
             return False                    # stopped, and the window has moved on
         self._looking = False
         if self._cancel is None:
-            self.stop_button.hide()
+            self.stop_button.set_visible(self.notes.busy)
         self._refresh_dictionary_notes(listed)
         if failure:
             self.status.set_text(f"Lookup failed: {failure}")
@@ -2652,7 +2659,7 @@ class ChatWindow(Gtk.Window):
             if event.keyval == Gdk.KEY_Escape:
                 self.find_bar.close()
                 return True
-        if event.keyval == Gdk.KEY_Escape and (self._cancel is not None
+        if event.keyval == Gdk.KEY_Escape and (self._cancel is not None or self.notes.busy
                                                or hasattr(self._looking, "set")):
             if keys.input_method_takes(self.get_focus(), event):
                 return True             # what was being composed abandoned
@@ -2701,6 +2708,7 @@ class ChatWindow(Gtk.Window):
         if not self.conversation and len(self._pages) <= 1:
             return
         self._forget_undo()
+        self.notes.forget()
         self._undo = {"pages": self._pages, "page": self._page,
                       "reading_in_history": self._reading_in_history}
         self.conversation = []
@@ -3084,7 +3092,7 @@ class ChatWindow(Gtk.Window):
             GLib.idle_add(self._redraw)
         self.send_button.set_sensitive(True)
         self._sync_again()
-        self.stop_button.hide()
+        self.stop_button.set_visible(self.notes.busy)
         return False
 
     def _sync_again(self):
@@ -3109,17 +3117,20 @@ class ChatWindow(Gtk.Window):
         its own time; _stale() discards whatever it reports afterwards.
         """
         if self._cancel is None:
-            self._stop_lookup()             # a dictionary lookup's, if one is under way
+            # a dictionary lookup's, or a note's being saved, if one is under way
+            self._stop_lookup() or self.notes.stop()
             return
         self._cancel.set()
         self._on_stream_done(None)
 
     # ---- misc -------------------------------------------------------------
 
-    def _markdown(self, screenshot_name=None):
+    def _markdown(self, screenshot_name=None, place=None):
         """The whole conversation as Markdown: what Copy puts on the clipboard, and
         what Save writes - with, for Save, a link to the screenshot saved beside it,
-        `screenshot_name`. Copy leaves the picture out: there is no file to link."""
+        `screenshot_name`. Copy leaves the picture out: there is no file to link.
+        `place`, for a note (ui/notesaving.py): given each picture attached to a
+        message, it returns what to link it by; without it they are only named."""
         parts = []
         if screenshot_name:
             parts.append(f"## Screenshot\n\n![Screenshot]({quote(screenshot_name)})")
@@ -3138,9 +3149,18 @@ class ChatWindow(Gtk.Window):
                 who += f" [{turn['privacy']['label']}]"
             # "export": what an answer says without the links into this window.
             text = turn.get("export", turn.get("display", turn["content"]))
-            attached = [f"- 📎 {a['label']}" for a in turn.get("attachments") or ()]
-            if attached:
-                text = "\n\n".join(part for part in (text, "\n".join(attached)) if part)
+            shown = iter(turn.get("images") or ()) if place else iter(())
+            attached, pictures = [], []
+            for a in turn.get("attachments") or ():
+                picture = next(shown, None) if a["kind"] == "image" else None
+                if picture is None:
+                    attached.append(f"- 📎 {a['label']}")
+                else:
+                    name = re.sub(r"[\[\]\\\s]+", " ", a["name"]).strip()
+                    pictures.append(f"![{name}]({place(picture)})")
+            if attached or pictures:
+                text = "\n\n".join(part for part in
+                                   (text, "\n".join(attached), *pictures) if part)
             parts.append(f"## {who}\n\n{text}")
         return "\n\n".join(parts)
 

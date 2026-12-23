@@ -72,6 +72,106 @@ if _secretstorage is not None:
 
     _secretstorage.dbus_init = _no_bus
 
+# Nor is the Notesnook of whoever runs them asked anything, or started: what it is found
+# by is the run's own, where a test puts a stand-in (StandInNotesnook).
+from assistant import notesnook as _notesnook  # noqa: E402
+
+NOTESNOOK_SOCKET = os.path.join(CACHE, "notesnook", "mcp.sock")
+if not hasattr(_notesnook, "of_this_user"):     # this file can be imported under two names
+    _notesnook.of_this_user = _notesnook.socket_path, _notesnook.launcher
+notesnook_socket_path, notesnook_launcher = _notesnook.of_this_user
+_notesnook.socket_path = lambda: NOTESNOOK_SOCKET
+_notesnook.launcher = lambda: None
+
+
+class StandInNotesnook:
+    """What answers at NOTESNOOK_SOCKET, or another path, as DA Notesnook Unofficial
+    does, until `test` ends: `answers` {tool: its data, or a function of what it was
+    asked with - raise ValueError for a refusal}. `asked` is what it was asked, as
+    (tool, arguments). `not_ready`: how many times it says first that it is locked."""
+
+    KEY = "nn_a_key_of_the_tests"
+
+    def __init__(self, test, path=NOTESNOOK_SOCKET, **answers):
+        import socket
+        import threading
+
+        self.answers = {"connection": {
+            "isSignedIn": True, "canTurnSyncOff": False, "asksFirst": False,
+            "canSaveAnywhere": False, "notes": 2, "notebook": "nb1",
+            "notebooks": [{"id": "nb1", "title": "AI"},
+                          {"id": "nb2", "title": "Work / Chats"}]}, **answers}
+        self.asked, self.not_ready = [], 0
+        self.silent = threading.Event()         # set: it takes what is sent, and is still
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        if os.path.exists(path):
+            os.unlink(path)
+        self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._server.bind(path)
+        self._server.listen(8)
+        self._path, self._open = path, True
+        threading.Thread(target=self._serve, daemon=True).start()
+        test.addCleanup(self.close)
+
+    def close(self):
+        import socket
+
+        if self._open:
+            self._open = False
+            self._server.shutdown(socket.SHUT_RDWR)
+            self._server.close()
+            os.unlink(self._path)
+
+    def _serve(self):
+        import threading
+
+        while self._open:
+            try:
+                connection, _address = self._server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._talk, args=(connection,), daemon=True).start()
+
+    def _talk(self, connection):
+        try:
+            self._answer_lines(connection)
+        except OSError:
+            pass                                # gone, as an app that was stopped goes
+
+    def _answer_lines(self, connection):
+        import json
+
+        with connection, connection.makefile("rwb") as line:
+            if line.readline().strip().decode() != self.KEY:
+                line.write(b"refused\n")
+                return
+            line.write(b"ok\n")
+            line.flush()
+            for text in line:
+                if self.silent.is_set():
+                    continue
+                asked = json.loads(text)
+                line.write(json.dumps({"jsonrpc": "2.0", "id": asked["id"],
+                                       **self._answer(**asked["params"])}).encode() + b"\n")
+                line.flush()
+
+    def _answer(self, name, arguments):
+        if self.not_ready:
+            self.not_ready -= 1
+            return {"error": {"code": -32001, "message": "Notesnook is locked"}}
+        self.asked.append((name, arguments))
+        answer = self.answers.get(name)
+        if answer is None:
+            return {"result": {"isError": True, "content": [
+                {"type": "text", "text": f"There is no tool {name}"}]}}
+        try:
+            data = answer(arguments) if callable(answer) else answer
+        except ValueError as e:
+            return {"result": {"isError": True, "content": [
+                {"type": "text", "text": str(e)}]}}
+        return {"result": {"content": [{"type": "text", "text": ""}],
+                           "structuredContent": data}}
+
 
 def pump(until, seconds=5.0):
     """Turn the main loop until `until()` is true, for `seconds` at most: whether it is.

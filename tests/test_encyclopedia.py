@@ -2362,7 +2362,7 @@ class TurnedOff(unittest.TestCase):
             self.assertIn("Look up word", labels)
             self.assertNotIn("Search Encyclopedia", labels)
             self.config.encyclopedia_enabled = True
-            app._sync_encyclopedia_items()
+            app._sync_optional_items()
             labels = [item.get_label() for item in menu.get_children()
                       if item.get_visible()]
             self.assertIn("Search Encyclopedia", labels)

@@ -10,6 +10,7 @@ Everything DA Assistant does, and how. For installing it and a first run, see th
 - [Web search](#web-search)
 - [Look up word](#look-up-word)
 - [Search Encyclopedia and Ask Encyclopedia](#search-encyclopedia-and-ask-encyclopedia)
+- [Notesnook: saving chats, and asking your notes](#notesnook-saving-chats-and-asking-your-notes)
 - [Global shortcuts](#global-shortcuts)
 - [Your own actions](#your-own-actions)
 - [Starting automatically](#starting-automatically)
@@ -20,7 +21,7 @@ Everything DA Assistant does, and how. For installing it and a first run, see th
 
 ## The operations
 
-Eight operations, and [actions of your own](#your-own-actions), from the tray menu or a
+Nine operations, and [actions of your own](#your-own-actions), from the tray menu or a
 global shortcut you choose (see [Global shortcuts](#global-shortcuts)) - the
 encyclopedia's two only once you turn them on (see [Search Encyclopedia and Ask
 Encyclopedia](#search-encyclopedia-and-ask-encyclopedia)). No shortcut is set until you
@@ -36,6 +37,7 @@ choose one; these are the suggested keys:
 | Look up word | `Ctrl+Shift+6` | Shows every entry your own dictionaries have for a word, to ask about |
 | Search Encyclopedia | `Ctrl+Shift+7` | Reads your encyclopedia DVD's articles, and answers questions about the ones you tag |
 | Ask Encyclopedia | `Ctrl+Shift+8` | Answers a question from the encyclopedia, citing it, and flags quotations not found in it word for word |
+| Ask Your Notes | `Ctrl+Shift+0` | Answers a question from your notes in Notesnook, citing them, and flags quotations not found in them word for word |
 
 **Ask anything**, at the top of the tray menu, opens a chat window with nothing captured:
 type a question, attach files if you like (see [Attachments](#attachments)), tick or untick
@@ -1152,6 +1154,65 @@ What it takes:
 None of the encyclopedia's content is part of this app, and nothing it writes holds any:
 the database is built on your machine from your copy.
 
+## Notesnook: saving chats, and asking your notes
+
+For users of [DA Notesnook Unofficial](https://github.com/DigitalArchon/notesnook-versioningsync),
+an unofficial fork of the Notesnook desktop app, version 3.4.15-2 or later, on the same
+computer. The official Notesnook app has no way for other programs to reach its notes, so
+it doesn't work with that one. Everything here is off until you turn it on in **Settings >
+Notesnook**: until then there is no button, no menu item, and nothing is asked of
+Notesnook.
+
+Setting it up, once:
+
+1. In Notesnook, open **Settings > DA Config** and turn on **Local access for AI tools**.
+2. Press **Add an AI tool…** there, choose **DA Assistant**, and copy the key it shows. It
+   is shown only once.
+3. Still in Notesnook, say what DA Assistant may use: right-click a note, notebook or tag
+   and choose **AI access**. *Can read* is enough for Ask Your Notes; the notebook your
+   chats are saved to needs *Can read and change*. Nothing is allowed to begin with, and
+   notes in the vault are never given.
+4. In DA Assistant, open **Settings > Notesnook**, tick the box at the top, paste the key
+   and press **Test connection**. It says how many notes the app can read and where it
+   can save, and lists the notebooks to choose from.
+
+If Notesnook isn't running when you save or ask, the app starts it and waits for it, for
+two minutes at most: with Notesnook's app lock on, you have to unlock it first. **Stop**
+ends the wait.
+
+**Save to Notesnook**, the pencil button at the top of every chat, saves the whole
+conversation as one note: your messages, the answers with the models that wrote them, the
+screen region it is about and the pictures you attached. The note is tagged
+`da-assistant`, and named after the window and your first question. **Open note** then
+shows it in Notesnook.
+
+- **Saved again, the same note is updated**, for as long as the chat window is open. A
+  note you have changed in Notesnook since is left as it is, and the chat is saved as a
+  new one. Renaming the note doesn't count as changing it.
+- **Pictures need you to be signed in to Notesnook**: it keeps them only then. Signed out,
+  the conversation is saved without them, and the app says so. A picture over 10 MB is
+  made smaller first. Notesnook makes pictures smaller itself, unless its own settings say
+  not to.
+- **Notesnook syncs the note** like any other, end-to-end encrypted, if you are signed in.
+  That goes for a Privacy Mode conversation too: it leaves this app only when you save it.
+
+**Ask Your Notes** answers a question from your notes. It works as
+[Ask Encyclopedia](#search-encyclopedia-and-ask-encyclopedia) does: the model plans the
+searches, Notesnook finds the notes, the model says whether they are enough and may search
+once more, and the answer cites the passages it rests on. Its quotations are checked
+against your notes word for word, and one that isn't found is marked ⚠. A citation opens
+the note in Notesnook. **Strict**, on by default, tells the model to answer from your notes
+and nothing else.
+
+- **What is sent**: your question, and the parts of your notes that fit it best, 24,000
+  characters at most, with their titles and notebooks. The rest of your notes stay in
+  Notesnook. The web is never searched.
+- **To whom**: Privacy Mode's attested models only, even while Privacy Mode is off. If you
+  tick **Allow models outside Privacy Mode**, it uses the same model as everything else,
+  and that model's provider can read those parts of your notes.
+- A chat you saved earlier can be found too. The model is told that it is a conversation
+  with an AI and not something you wrote. Notes tagged `local-only` are never used.
+
 ## Global shortcuts
 
 Set them in **Settings > Shortcuts**: click an action's button and press the combination,
@@ -1465,7 +1526,7 @@ unnamed, and the badge's tooltip says why.
 | What | Where |
 |---|---|
 | Settings | `~/.config/da-assistant/config.json`, readable only by you (`0600`) |
-| API keys, and passwords written into an address | your desktop's keyring - GNOME Keyring, or KWallet on Plasma - under `da-assistant`, one entry per provider, and one per address with a password in it |
+| API keys, and passwords written into an address | your desktop's keyring - GNOME Keyring, or KWallet on Plasma - under `da-assistant`, one entry per provider, one per address with a password in it, and Notesnook's |
 | Model lists, dictionary index, error log | `~/.cache/da-assistant` (or `$XDG_CACHE_HOME/da-assistant`) |
 | The encyclopedia's database, what WebKit keeps for the chat view and the articles (its HSTS list, the salts of its storage), the Private Mode client and Ruffle when run from source | `~/.local/share/da-assistant` (or `$XDG_DATA_HOME/da-assistant`) |
 | A hidden launcher entry, for the GlobalShortcuts portal (KDE, GNOME 48+) only | `~/.local/share/applications/org.digitalarchon.DAAssistant.desktop` |
@@ -1619,6 +1680,7 @@ assistant/
                            on a thread of its own, 2 s at most a call
   procs.py                 programs the app runs, ended at their time, not waited for after
   disk.py                  whether a folder is on a network share, and whether it answers
+  notesnook.py             DA Notesnook Unofficial, over its local socket: save, find, open
   offloop.py               work that may wait, done off the main loop and given up on in time
   notices.py               desktop notifications, sent without waiting for the answer
   session.py               display server / desktop / portal probing
@@ -1654,6 +1716,7 @@ assistant/
     axion.py               the DVD's AxionDB tables, zipped or unpacked
     encyclopedia.py        the DVD's import, search and articles for the model
     encyclopedia_html.py   an article as a page for the viewer
+    notes.py               the user's notes as passages for the model
     ruffle.py              where Ruffle, for the DVD's Flash animations, is installed
   icon.py                  the app icon, and the theme path that finds it by name
   data/icons/              generated by packaging/make-icon.py, committed
@@ -1665,6 +1728,10 @@ assistant/
     lookups.py             right-click a selection to look it up
     encscheme.py           enc://, which serves the DVD's pictures and animations
     encyclopedia_windows.py  Search Encyclopedia, the reader, and Ask Encyclopedia
+    sourced.py             what Ask Encyclopedia and Ask Your Notes share: plan, check, cite
+    notes_windows.py       Ask Your Notes
+    notesaving.py          Save to Notesnook, and Open note
+    notesnook_page.py      Settings > Notesnook
     bubbles.py             the transcript as widgets, when WebKit is unavailable
     redact.py              the black-out editor, for captures and attached pictures
     shortcuts.py           Settings > Shortcuts, and its key-capture button

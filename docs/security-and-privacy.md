@@ -39,8 +39,12 @@ What does not:
   DVD**, happen on this computer. A question you ask about them goes to the model like
   any other, with what it is about: the entries shown, the articles you tagged, or the
   passages Ask Encyclopedia found.
+- **Your notes, unless you ask about them.** With **Settings > Notesnook** on (off by
+  default), Ask Your Notes sends your question and the parts of your notes that fit it, to
+  Privacy Mode's attested models only unless you allow others. See
+  [Notesnook](#notesnook).
 - **Conversations are not saved.** Each lives in memory until its window closes, unless
-  you Copy or Save it.
+  you Copy it, Save it, or save it to Notesnook.
 - **An answer cannot make the app fetch anything.** The chat view loads nothing from the
   internet and runs no script that came in an answer, and a link opens in your browser
   only when you click it.
@@ -438,12 +442,41 @@ Tinfoil's router - beside its badge: *TEE · verified · run by Fortanix*.
   next reply, in conversations already open too; switched off, nothing more is looked up.
   **Details…** in a private conversation, `--probe` and Diagnostics say whether it is on.
 
+## Notesnook
+
+**Settings > Notesnook**, off by default, connects the app to
+[DA Notesnook Unofficial](https://github.com/DigitalArchon/notesnook-versioningsync) on the
+same computer. While it is off, nothing is asked of Notesnook.
+
+- **The connection stays on this computer.** It is a local socket, in a folder only you
+  can open, and the app checks that the program at its other end runs as you before it
+  gives it the key. Nothing goes over a network.
+- **Notesnook decides what the app may do.** The key is one you make there, with an access
+  profile of its own: which notes may be read, and where notes may be saved. Nothing is
+  allowed to begin with, and notes in the vault or the trash are never given. Notesnook
+  lists what the app did with which notes. Taking the app out of Notesnook's list makes the
+  key useless.
+- **The key is kept in your desktop's keyring**, like the providers' keys, and never sent
+  to anyone else.
+- **Save to Notesnook** gives Notesnook the conversation, its screen region and its
+  pictures, when you press the button and at no other time. From then on it is a note like
+  any other: if you are signed in, Notesnook syncs it, end-to-end encrypted. A Privacy Mode
+  conversation can be saved too, and the note is then as private as your notes are.
+- **Ask Your Notes** searches on this computer. A model is sent your question, what it
+  needs to plan the search, and the parts of your notes that fit best (24,000 characters at
+  most, with the notes' titles, notebooks and dates). That model is one of Privacy Mode's
+  attested ones, even while Privacy Mode is off: if none can be used, nothing is sent and
+  the app says so. **Allow models outside Privacy Mode**, off by default, lets it use the
+  model you use for everything else, and that model's provider can then read those parts.
+- **A note can't make the app do anything.** The model answering has no tools: text in a
+  note that reads like an instruction can at worst mislead the answer.
+
 ## What is kept on this computer
 
 | What | Where |
 |---|---|
 | Settings | `~/.config/da-assistant/config.json`, readable only by you |
-| API keys, and passwords written into addresses | your desktop's keyring, under `da-assistant` |
+| API keys, Notesnook's key, and passwords written into addresses | your desktop's keyring, under `da-assistant` |
 | Model lists, the dictionary index, the error log (readable only by you), a note the chat view keeps of WebKit failing | `~/.cache/da-assistant` |
 | Every image sent, only with **Save every image sent** ticked (Settings > Advanced, off by default) | `~/.cache/da-assistant/captures` |
 | The encyclopedia's database; what WebKit keeps for the chat view and the articles (its HSTS list, and the salts of its storage); Tinfoil's client, its V3 verifier and Ruffle, when the app is run from source | `~/.local/share/da-assistant` |

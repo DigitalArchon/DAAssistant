@@ -1166,15 +1166,22 @@ Notesnook.
 Setting it up, once:
 
 1. In Notesnook, open **Settings > DA Config** and turn on **Local access for AI tools**.
-2. Press **Add an AI tool…** there, choose **DA Assistant**, and copy the key it shows. It
-   is shown only once.
-3. Still in Notesnook, say what DA Assistant may use: right-click a note, notebook or tag
-   and choose **AI access**. *Can read* is enough for Ask Your Notes; the notebook your
-   chats are saved to needs *Can read and change*. Nothing is allowed to begin with, and
-   notes in the vault are never given.
-4. In DA Assistant, open **Settings > Notesnook**, tick the box at the top, paste the key
+2. Press **Add an AI tool…** there and choose **DA Assistant**. Choose the notebook your
+   chats are saved to (a new one, *DA Assistant*, unless you pick another) and whether the
+   app may read all your notes or only those in that notebook. Press **Add**, and copy the
+   key it shows: it is shown only once.
+3. In DA Assistant, open **Settings > Notesnook**, tick the box at the top, paste the key
    and press **Test connection**. It says how many notes the app can read and where it
-   can save, and lists the notebooks to choose from.
+   can save.
+
+To let it read some more of your notes, or keep some from it, right-click a note, notebook
+or tag in Notesnook and choose **AI access**. *Can read* is enough for Ask Your Notes. A
+notebook set to *Can read and change* is one the app may save to as well. Notes in the
+vault are never given.
+
+If the app may save to several notebooks and there is no telling which one you want, it
+asks the first time you save, and uses that one from then on. **Save to notebook** in
+**Settings > Notesnook** changes it.
 
 If Notesnook isn't running when you save or ask, the app starts it and waits for it, for
 two minutes at most: with Notesnook's app lock on, you have to unlock it first. **Stop**

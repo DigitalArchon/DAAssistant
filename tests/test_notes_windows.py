@@ -176,7 +176,65 @@ class Saving(Case):
         support.StandInNotesnook(self, save_note=refuse)
         self.assertEqual(self.save(window),
                          "Not saved to Notesnook: The notebook to save to isn't there.")
+        self.assertFalse(window.hint.get_visible())     # so that there is room for it
+        window.notes.forget()
+        self.assertTrue(window.hint.get_visible())
         self.assertFalse(window.notes.open_button.get_visible())
+
+    def may(self, there, **more):
+        there.answers["connection"] = {**there.answers["connection"], **more}
+
+    def test_with_several_notebooks_it_asks_once_which(self):
+        there = support.StandInNotesnook(self, save_note=saved)
+        self.may(there, notebook=None)
+        window = self.window()
+        self.assertEqual(self.save(window), "Not saved yet: choose a notebook")
+        self.assertEqual([tool for tool, _asked in there.asked], ["connection"])
+        rows = window.notes.where.rows
+        self.assertEqual([row.get_child().get_text() for row in rows.get_children()],
+                         ["AI", "Work / Chats"])
+        rows.emit("row-activated", rows.get_row_at_index(1))
+        rows.emit("row-activated", rows.get_row_at_index(0))    # a second click
+        self.until(lambda: not window.notes.busy)
+        self.assertEqual(window.status.get_text(), "Saved to Notesnook, in AI")
+        self.assertEqual(there.asked[-1][1]["notebook"], "nb2")
+        self.assertEqual(Config(self.config.config_file).notesnook_notebook, "nb2")
+        there.asked.clear()
+        self.save(self.window())                                # and not again
+        self.assertEqual([tool for tool, _asked in there.asked], ["connection", "save_note"])
+
+    def test_the_notebook_chosen_is_gone_so_it_asks_again(self):
+        there = support.StandInNotesnook(self, save_note=saved)
+        self.config.notesnook_notebook = "nb9"
+        self.assertEqual(self.save(self.window()), "Not saved yet: choose a notebook")
+        self.may(there, canSaveAnywhere=True)
+        self.assertEqual(self.save(self.window()), "Not saved yet: choose a notebook")
+        self.assertNotIn("save_note", [tool for tool, _asked in there.asked])
+
+    def test_with_no_notebook_to_save_to_it_says_how_to_allow_one(self):
+        there = support.StandInNotesnook(self, save_note=saved)
+        self.may(there, notebook=None, notebooks=[], profile="My AI tools")
+        window = self.window()
+        self.assertEqual(self.save(window), "Not saved")
+        self.assertIn("AI access for “My AI tools” to “Can read and change”",
+                      window.notes.where.words.get_text())
+        self.may(there, profile=None)                           # an earlier Notesnook
+        self.save(window)
+        self.assertIn("its AI access to “Can read", window.notes.where.words.get_text())
+        self.may(there, canSaveAnywhere=True)
+        self.assertIn("Saved to Notesnook", self.save(window))
+        self.assertNotIn("notebook", there.asked[-1][1])
+
+    def test_closed_before_it_could_ask_where_the_user_is_told(self):
+        there = support.StandInNotesnook(self, save_note=saved)
+        self.may(there, notebook=None)
+        window = self.window()
+        keeper = window.notes
+        keeper.save()
+        window.destroy()
+        self.until(lambda: not keeper.busy)
+        self.until(lambda: self.told)
+        self.assertIn("choose a notebook for it in Settings > Notesnook", self.told[0])
 
     def test_stop_gives_the_window_back_at_once(self):
         there = support.StandInNotesnook(self, save_note=saved)
@@ -438,6 +496,26 @@ class Page(Case):
         self.assertEqual(page.values(), {
             "notesnook_enabled": True, "notesnook_key": KEY, "notesnook_notebook": "nb2",
             "notes_strict": True, "notes_any_model": False})
+
+    def test_what_happens_with_no_notebook_chosen_is_said(self):
+        there = support.StandInNotesnook(self)
+        usual = there.answers["connection"]
+        page = self.page()
+        for may, words in (
+                ({}, "None chosen here: AI, as set in Notesnook"),
+                ({"notebook": None}, "None chosen here: asked for when you save"),
+                ({"notebook": None, "canSaveAnywhere": True},
+                 "None chosen here: in no notebook")):
+            there.answers["connection"] = {**usual, **may}
+            page.test.clicked()
+            self.until(lambda: page.test.get_sensitive())
+            self.assertEqual(page.notebook.get_active_text(), words)
+        there.answers["connection"] = {**usual, "notebook": None, "notebooks": [],
+                                       "profile": "DA Assistant"}
+        page.test.clicked()
+        self.until(lambda: page.test.get_sensitive())
+        self.assertIn("save nowhere yet. In Notesnook, right-click the notebook to save to "
+                      "and set its AI access for “DA Assistant”", page.status.get_text())
 
     def test_opened_with_a_key_the_notebooks_come_by_themselves(self):
         support.StandInNotesnook(self)

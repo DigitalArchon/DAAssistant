@@ -15,7 +15,7 @@ import re
 import threading
 
 from .. import errors, gtkcompat  # noqa: F401  (pins GI versions)
-from gi.repository import GLib, Gtk
+from gi.repository import GLib, Gtk, Pango
 
 from .. import hostenv, notesnook, offloop
 from ..reference import notes
@@ -30,6 +30,7 @@ class NoteKeeper:
         self._window, self._config = window, window.config
         self._cancel = None                 # of what is under way: saving, or opening
         self._shown = None                  # the note that Open note shows
+        self._news = False                  # whether the status line is about a note
         self._stopped = "Stopped"           # what Stop says
 
         self.button = Gtk.Button.new_from_icon_name("accessories-text-editor-symbolic",
@@ -52,13 +53,13 @@ class NoteKeeper:
 
     def forget(self):
         """Something else happens in the window: the note saved is no longer the news."""
-        self._shown = None
+        self._shown, self._news = None, False
         self.open_button.hide()
         self._make_room()
 
     def _make_room(self):
         """How to send makes way for what is said of the note, on the same line."""
-        self._window.hint.set_visible(self._shown is None and not self.busy)
+        self._window.hint.set_visible(not self._news and not self.busy)
 
     @property
     def busy(self):
@@ -107,6 +108,8 @@ class NoteKeeper:
 
         def work(say, cancel):
             may = store.ready(say, cancel, env=hostenv.user_env())
+            if not has_place(may, notebook):
+                return None, may
             keeps = may.get("isSignedIn") is not False
             say("Saving to Notesnook…")
             # From here on it can be there already when Stop is pressed.
@@ -121,6 +124,8 @@ class NoteKeeper:
 
         def done(result):
             saved, without = result
+            if saved is None:
+                return self._ask_where(without)
             first["note"] = {"id": saved["id"], "version": saved["version"]}
             where = ", ".join(saved.get("notebooks") or ())
             words = f"Saved to Notesnook{', in ' + where if where else ''}"
@@ -137,6 +142,26 @@ class NoteKeeper:
             return words
 
         self._run(work, done, "Not saved to Notesnook")
+
+    def _ask_where(self, may):
+        """Which notebook to save to, asked by the button; saved once it is answered."""
+        if self._window._destroyed:
+            self._window.app.notify("Not saved to Notesnook: choose a notebook for it in "
+                                    "Settings > Notesnook")
+            return ""
+
+        def chosen(notebook):
+            self._config.notesnook_notebook = notebook
+            try:
+                self._config.save()
+            except OSError as e:
+                # It counts for as long as the app runs.
+                errors.record(f"The notebook to save to was not kept: {e!r}")
+            self.save()
+
+        self.where = WhereToSave(self.button, may, chosen)
+        self.where.popup()
+        return "Not saved yet: choose a notebook" if may.get("notebooks") else "Not saved"
 
     # ---- showing ------------------------------------------------------------
 
@@ -182,6 +207,7 @@ class NoteKeeper:
             words = done(result)
             if window._destroyed:
                 return
+            self._news = bool(words) and window._cancel is None
             self._make_room()
             if words and window._cancel is None:
                 window.status.set_text(words)
@@ -196,6 +222,7 @@ class NoteKeeper:
                 window.app.notify(words)    # no line of this window's to say it on
             else:
                 window.status.set_text(words)
+                self._news = True
             if not window._destroyed:
                 self._make_room()
 
@@ -206,6 +233,66 @@ class NoteKeeper:
         if window._cancel is None:
             window.status.set_text("Asking Notesnook…")
             window.stop_button.show()
+
+
+def has_place(may, notebook):
+    """Whether a note has somewhere to go, as Notesnook has it now: to the `notebook`
+    chosen here or, with none chosen (""), to the one Notesnook would take."""
+    if notebook:
+        return any(there["id"] == notebook for there in may.get("notebooks") or ())
+    return bool(may.get("notebook") or may.get("canSaveAnywhere"))
+
+
+def how_to_allow(may):
+    """What the user does in Notesnook to let this app save to a notebook."""
+    name = may.get("profile")
+    return ("In Notesnook, right-click the notebook to save to and set its AI access"
+            + (f" for “{name}”" if name else "") + " to “Can read and change”.")
+
+
+class WhereToSave(Gtk.Popover):
+    """The notebooks this app may save to, by the button that saves: chosen(its id) once
+    one is picked. With none, what to do about it."""
+
+    def __init__(self, button, may, chosen):
+        super().__init__(relative_to=button)
+        self.connect("closed", lambda _w: GLib.idle_add(self.destroy))
+        self._chosen = chosen
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        self.add(box)
+        notebooks = may.get("notebooks") or []
+        heading = Gtk.Label(xalign=0)
+        heading.set_markup("<b>Save to which notebook?</b>" if notebooks
+                           else "<b>Notesnook lets this app save nowhere yet</b>")
+        box.pack_start(heading, False, False, 0)
+        self.rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        if notebooks:
+            for notebook in notebooks:
+                row = Gtk.ListBoxRow()
+                row.notebook = notebook["id"]
+                row.add(Gtk.Label(label=notebook["title"], xalign=0, margin=6,
+                                  max_width_chars=50, ellipsize=Pango.EllipsizeMode.MIDDLE))
+                self.rows.add(row)
+            self.rows.connect("row-activated", self._picked)
+            scrolled = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                          max_content_height=300,
+                                          propagate_natural_height=True)
+            scrolled.add(self.rows)
+            box.pack_start(scrolled, True, True, 0)
+        self.words = Gtk.Label(
+            label="Used from now on. Settings > Notesnook changes it." if notebooks
+            else how_to_allow(may) + " Then save again.",
+            xalign=0, wrap=True, max_width_chars=44)
+        if notebooks:
+            self.words.get_style_context().add_class("dim-label")
+        box.pack_start(self.words, False, False, 0)
+        box.show_all()
+
+    def _picked(self, _rows, row):
+        chosen, self._chosen = self._chosen, None
+        self.popdown()
+        if chosen is not None:                  # once, however often it is clicked
+            chosen(row.notebook)
 
 
 def title_for(window_title, conversation):

@@ -125,8 +125,7 @@ class NoteKeeper:
             where = ", ".join(saved.get("notebooks") or ())
             words = f"Saved to Notesnook{', in ' + where if where else ''}"
             if replaces and not saved.get("hasReplaced"):
-                words = ("Saved to Notesnook as a new note: the one from before was "
-                         "changed or removed there")
+                words = "Saved as a new note: the earlier one has changed"
             elif replaces:
                 words = "Saved to Notesnook: the note is up to date"
             if without:

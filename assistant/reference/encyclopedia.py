@@ -632,6 +632,13 @@ def _near(quote, numbers, found, span, passages):
     return best
 
 
+def plain_citations(answer):
+    """`answer` with its citations in the brackets asked for: some models, gpt-oss
+    above all, write 【2】 or 【2†L10-L12】 whatever they are told."""
+    return re.sub(r"【\s*(\d+(?:\s*[,–-]\s*\d+)*)\s*(?:†[^】\n]{0,80})?】", r"[\1]",
+                  answer or "")
+
+
 def cited(answer, most=99):
     """The passage numbers an answer cites - [2], [1, 3], [4-6] - in order, once each,
     of 1 to `most`: the passages there are, past which a number means nothing. A range

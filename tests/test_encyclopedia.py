@@ -36,8 +36,8 @@ from assistant.config import Config
 from assistant.reference import axion, encyclopedia_html, ruffle
 from assistant.reference.encyclopedia import (
     Encyclopedia, EncyclopediaError, byline, check_quotes, citation_of, cited,
-    contributors_of, fts_query, import_dvd, nearest, query_terms, read_json,
-    research_context, section_media, sections_of)
+    contributors_of, fts_query, import_dvd, nearest, plain_citations, query_terms,
+    read_json, research_context, section_media, sections_of)
 from assistant.ui import encscheme
 
 GIF = b"GIF89a" + b"\x01\x00\x01\x00\x00\x00\x00;"
@@ -716,6 +716,14 @@ class Gather(DvdCase):
         self.assertEqual(cited("as [3] says, and [1, 2]; also [4-6] and [3] again"),
                          [3, 1, 2, 4, 5, 6])
         self.assertEqual(cited("no citations, just [brackets]"), [])
+
+    def test_citations_in_other_brackets_become_the_usual_ones(self):
+        # gpt-oss writes these whatever it is told, and they led nowhere
+        self.assertEqual(plain_citations("“£1,240”【1】, see 【2, 3】 and 【4†L10-L12】【 5 †source】."),
+                         "“£1,240”[1], see [2, 3] and [4][5].")
+        for kept in ("【注意】", "【1", "[1]【x1】", "【1†\n】", ""):
+            self.assertEqual(plain_citations(kept), kept)
+        self.assertEqual(plain_citations(None), "")
 
     def test_only_numbers_of_passages_there_are_count(self):
         # A range was made in full, and each number looked for among those before it:

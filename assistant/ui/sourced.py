@@ -12,7 +12,8 @@ from .. import gtkcompat  # noqa: F401  (pins GI versions)
 from gi.repository import Gtk
 
 from ..llm import LLMError
-from ..reference.encyclopedia import byline, check_quotes, cited, read_json
+from ..reference.encyclopedia import (byline, check_quotes, cited, plain_citations,
+                                      read_json)
 from . import markdown_html
 from .chat import ChatWindow
 
@@ -91,7 +92,7 @@ class SourcedWindow(ChatWindow):
         if not passages:
             return
         index = len(self.conversation)      # where the answer is about to go
-        text = display = turn["content"]
+        turn["content"] = text = display = plain_citations(turn["content"])
         # The question quoted back is the reader's words, not a quotation of a passage;
         # what a Strict answer says of its own, under whatever heading, is checked too.
         checks = check_quotes(text, passages, question=payload.get("question"),

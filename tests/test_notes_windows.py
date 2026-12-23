@@ -303,6 +303,18 @@ class Asking(Case):
         self.until(lambda: not window.notes.busy)
         self.assertEqual(there.asked[-1], ("open_note", {"id": "n7"}))
 
+    def test_a_citation_in_other_brackets_opens_the_note_too(self):
+        there = support.StandInNotesnook(self, find_notes={"notes": [RECEIPT], "total": 1})
+        self.client.answer = 'You paid "£1,240 on 3 May 2019"【1†L1】.'
+        window = self.ask()
+        said = window.conversation[1]
+        self.assertIn("(enc://cite/1/1)", said["display"])
+        self.assertTrue(said["content"].endswith("[1]."))
+        self.assertEqual([check["cited"] for check in said["checks"]], [[1]])
+        window._follow_encyclopedia("enc://cite/1/1")
+        self.until(lambda: not window.notes.busy)
+        self.assertEqual(there.asked[-1], ("open_note", {"id": "n7"}))
+
     def test_a_quotation_that_is_not_in_the_notes_is_marked(self):
         support.StandInNotesnook(self, find_notes={"notes": [RECEIPT], "total": 1})
         self.client.answer = 'It says "the boiler was free of charge" [1].'

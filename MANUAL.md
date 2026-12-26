@@ -562,7 +562,10 @@ first step's and its answering model's, then any chosen along the way.
   cannot pass for the model's answer. The enclave is attested again before a message
   once its attestation is five minutes old, time asleep included. nano-gpt relays
   ciphertext: it sees your account, the model, timing, sizes and cost, never the text.
-  It costs 5% more than the `TEE/` twin.
+  It costs 5% more than the `TEE/` twin. NanoGPT also holds about $1 of your balance
+  while each such request runs, whichever model it is, and gives back what was not used
+  (measured in December 2026): with less than that left, or several requests at once on a
+  small balance, it answers *Insufficient balance*.
 
 The defaults are end-to-end encrypted: `private/gemma4-31b` answers and reads images, and
 `private/kimi-k3-1-pro` answers when **Use premium text model** is ticked. They need

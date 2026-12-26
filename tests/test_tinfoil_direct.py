@@ -16,6 +16,7 @@ import datetime as dt
 import functools
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -654,7 +655,9 @@ class TlsServer:
                     # run's load, and the request went unanswered.
                     conn.settimeout(30)
                     data = b""
-                    while b"\r\n\r\n" not in data:
+                    # The whole request, body and all: closed with some of it unread,
+                    # the connection is reset, and the answer sometimes lost with it.
+                    while not self.whole(data):
                         piece = conn.recv(65536)
                         if not piece:
                             break
@@ -667,6 +670,12 @@ class TlsServer:
                                      + b"\r\n\r\n" + body)
             except (OSError, ssl.SSLError):
                 pass
+
+    @staticmethod
+    def whole(data):
+        head, end, body = data.partition(b"\r\n\r\n")
+        length = re.search(rb"(?i)\r\ncontent-length: *(\d+)", head)
+        return bool(end) and len(body) >= (int(length[1]) if length else 0)
 
     def close(self):
         self.listener.close()

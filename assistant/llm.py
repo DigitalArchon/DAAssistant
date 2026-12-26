@@ -1267,6 +1267,8 @@ class LLMClient:
                       "route": headers.get("X-TEE-Verification-Route"),
                       # A stream that broke or was cut short has no whole to compare.
                       "body_hash": "sha256:" + digest.hexdigest() if whole else None,
+                      # nano-gpt's own word that it changed the reply on its way.
+                      "altered": privacy_module.says_altered(headers),
                       "sent_at": sent_at}
             say("Checking the reply's signature…")
         # And who ran a TEE/ reply's model, where Settings > Privacy asks for it: read at

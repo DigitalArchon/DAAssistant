@@ -629,8 +629,12 @@ What you see:
   *TEE · verified* - the attested key signed the record of the exact text that arrived -
   or *End-to-end encrypted*. *TEE · signed, text not
   compared*, in amber, is a record the attested key signed whose text could not be
-  compared with the reply: nano-gpt rebuilds some models' streams (`TEE/gemma-4-31b-it`),
-  and a reply cut short has no whole to compare. *TEE · check failed*, in red, is a
+  compared with the reply. By late December 2026 that is every reply of a model RedPill
+  serves (`TEE/glm-5.3` among them): nano-gpt changes the reply after the enclave's gateway
+  signed it, and says so with the reply. The signature then shows that the attested gateway
+  answered, not that the text you see is what it sent. A reply cut short has no whole to
+  compare either. (Up to 4.10.0 a reply nano-gpt had changed read *check failed*, and the
+  model was attested again before every message.) *TEE · check failed*, in red, is a
   record signed by another key or for other text, or a receipt that does not hold or
   that the gateway served at another time than this request; a
   reply no record could be read for, or one Chutes answered, which signs none, reads

@@ -86,6 +86,26 @@ class ATeeModelsAttestation(Sessions):
         self.assertEqual(second.check_reply(TEXT, "chatcmpl-1", body_hash=came).state,
                          privacy.VERIFIED)
 
+    def test_a_reply_nano_gpt_says_it_changed_has_no_model_attested_again(self):
+        """Live (Dec 26 2026), every reply of TEE/glm-5.3 is one: each read "failed", and
+        the model was attested again before every message, in every window."""
+        from assistant.llm import LLMClient
+        server = FakeNanoGpt(signed_bytes=b"as the gateway signed it", receipts=True,
+                             tied="e2ee")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        client = LLMClient(Config(os.path.join(folder, "c.json")))
+        client.session = server
+        client.config.api_key, client.config.api_url = "k", API_URL
+        for says, state, asked in (("sanitized", privacy.SIGNED, 1),
+                                   (None, privacy.FAILED, 1), ("sanitized",
+                                                               privacy.SIGNED, 2)):
+            server.says = says
+            session = self.session(server)
+            client.stream(TEXT, [{"role": "user", "content": "hi"}], privacy=session)
+            self.assertEqual(session.pop_receipt().state, state)
+            self.assertEqual(self.asked(server), asked)
+
     def test_it_ages_from_when_it_was_made_whoever_used_it_since(self):
         server = FakeNanoGpt()
         self.session(server).ensure(TEXT)

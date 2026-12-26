@@ -417,10 +417,14 @@ it arrives:
 - *TEE · verified*: the attested key signed the record of the exact text that arrived,
   and RedPill's receipt for it, where it came, holds.
 - *TEE · signed, text not compared*: signed by the attested key, but the text could not
-  be compared (nano-gpt rebuilds some models' streams; a reply cut short has no whole).
-- *TEE · check failed*: signed by another key, for other text, or its receipt does not
-  hold: another key, another reply, or one the gateway served before this request was
-  sent (an earlier exchange handed back whole). A receipt must have been served after
+  be compared: nano-gpt said, in a header of the reply, that it changed it after it was
+  signed (by late December 2026, every reply of a model RedPill serves), or the reply was
+  cut short and has no whole. What this leaves to nano-gpt's word is what it changed: the
+  header is its own, and no signature covers it. `private/` models have no such gap.
+- *TEE · check failed*: signed by another key, for other text with no word from nano-gpt
+  that it changed the reply, or its receipt does not hold: another key, another reply, or
+  one the gateway served before this request was sent (an earlier exchange handed back
+  whole). A receipt must have been served after
   the request went and before it was checked, five minutes either way for the two
   clocks; one whose request's time is not known is not read, and the reply reads *reply
   not verified*.

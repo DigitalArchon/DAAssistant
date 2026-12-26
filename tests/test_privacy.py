@@ -209,6 +209,7 @@ class FakeNanoGpt:
         self.record_status, self.record_length = record_status, record_length
         self.records_asked = []
         self._keyset, self._making_keyset = None, threading.Lock()
+        self.says = None                # how it says it passed the reply on, if at all
         self.gets = []
         self.posts = []
         self.lookups = []           # the headers of each lookup of a reply's record
@@ -386,7 +387,8 @@ class FakeNanoGpt:
                                               "nbf": now - 60, "exp": now + 3600})],
                                  {}])
         if url == API_URL:
-            named = {"X-Receipt-Id": self.receipt_id, "X-TEE-Verification-Route": self.route}
+            named = {"X-Receipt-Id": self.receipt_id, "X-TEE-Verification-Route": self.route,
+                     "X-NanoGPT-TEE-Response": self.says}
             return FakeResponse(200, None, self.lines(), content=self.stream(),
                                 headers={key: value for key, value in named.items() if value})
         return FakeResponse(404, {})
@@ -2489,6 +2491,31 @@ class Receipts(unittest.TestCase):
         self.assertEqual(self.check(client, server,
                                     body_hash=stream_hash(b"data: [DONE]\n\n"))[0],
                          privacy.FAILED)
+
+    def test_other_bytes_nano_gpt_owns_up_to_are_signed_and_not_compared(self):
+        """Live (Dec 26 2026): nano-gpt changes every reply RedPill serves after it was
+        signed, and says so in a header. Each honest one read "check failed"."""
+        client, server = self.client()
+        other = stream_hash(b"data: [DONE]\n\n")
+        state, detail = self.check(client, server, body_hash=other, altered=True,
+                                   receipt_id="rcpt-1")
+        self.assertEqual(state, privacy.SIGNED, detail)
+        self.assertIn("RedPill's receipt for it holds", detail)
+        self.assertIn("nano-gpt says it changed the reply after that was signed", detail)
+        # Bytes that match are verified, whatever it says of them.
+        self.assertEqual(self.check(client, server, altered=True)[0], privacy.VERIFIED)
+        # And owning up to a change excuses nothing else.
+        client, server = self.client(signer=KEY + 1)
+        self.assertEqual(self.check(client, server, body_hash=other, altered=True)[0],
+                         privacy.FAILED)
+
+    def test_only_its_own_word_for_it_counts(self):
+        from requests.structures import CaseInsensitiveDict
+        for value, said in (("sanitized", True), (" Sanitized", True), ("exact", False),
+                            ("", False), ("other", False)):
+            headers = CaseInsensitiveDict({"x-nanogpt-tee-response": value})
+            self.assertIs(privacy.says_altered(headers), said, value)
+        self.assertIs(privacy.says_altered({}), False)
 
     def test_a_model_whose_streams_nano_gpt_rebuilds_is_checked_by_signature_alone(self):
         for model in ("TEE/gemma-4-31b-it", "tee/gemma-4-31b-it"):     # however written

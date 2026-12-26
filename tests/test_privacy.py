@@ -208,7 +208,7 @@ class FakeNanoGpt:
         self.record, self.record_body = record, record_body
         self.record_status, self.record_length = record_status, record_length
         self.records_asked = []
-        self._keyset = None
+        self._keyset, self._making_keyset = None, threading.Lock()
         self.gets = []
         self.posts = []
         self.lookups = []           # the headers of each lookup of a reply's record
@@ -227,20 +227,24 @@ class FakeNanoGpt:
         it - or None."""
         if self.tied is None:
             return None
-        if self._keyset is None:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-            self.gateway = Ed25519PrivateKey.generate()
-            public = self.gateway.public_key().public_bytes_raw().hex()
-            self._keyset = {
-                "subject": None, "not_after": self.not_after,
-                "receipt_signing_keys": [{"key_id": "dstack-kms-receipt-ed25519-v1",
-                                          "algo": "ed25519", "public_key": public}],
-                "e2ee_public_keys": [{"key_id": "dstack-kms-e2ee-v1",
-                                      "algo": "secp256k1-aes-256-gcm-hkdf-sha256",
-                                      "public_key": e2ee_public_key(
-                                          KEY if self.tied != "none" else 7)}],
-                "tls_public_keys": []}
-        return self._keyset
+        with self._making_keyset:       # both reports are asked for at once
+            if self._keyset is None:
+                self._keyset = self._make_keyset()
+            return self._keyset
+
+    def _make_keyset(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.gateway = Ed25519PrivateKey.generate()
+        public = self.gateway.public_key().public_bytes_raw().hex()
+        return {
+            "subject": None, "not_after": self.not_after,
+            "receipt_signing_keys": [{"key_id": "dstack-kms-receipt-ed25519-v1",
+                                      "algo": "ed25519", "public_key": public}],
+            "e2ee_public_keys": [{"key_id": "dstack-kms-e2ee-v1",
+                                  "algo": "secp256k1-aes-256-gcm-hkdf-sha256",
+                                  "public_key": e2ee_public_key(
+                                      KEY if self.tied != "none" else 7)}],
+            "tls_public_keys": []}
 
     def report(self, nonce):
         """The quote's report data: the signing address, zero padding and `nonce`, or
@@ -1545,10 +1549,13 @@ class AttestationShapesAndOutages(unittest.TestCase):
         clock = [1000.0]
 
         class Slow(FakeNanoGpt):
-            def get(this, url, *args, **kwargs):
-                answer = super().get(url, *args, **kwargs)
+            def get(this, url, params=None, **kwargs):
+                answer = super().get(url, params=params, **kwargs)
+                if params.get("report") == "aci":
+                    return answer           # at once, beside the model's own
                 clock[0] += 100             # each answer takes 100 seconds
-                return answer
+                return (answer if len(this.plain_reports()) > 1 else
+                        FakeResponse(504, {"error": "took too long to respond"}))
 
         server = Slow(aci="400")
         client = server.tee_client(API_URL, "k", TEXT)
@@ -1556,9 +1563,10 @@ class AttestationShapesAndOutages(unittest.TestCase):
                 self.assertRaisesRegex(PrivacyError, "was not done within 3 minutes, and "
                                                      "was given up"):
             client.attest()
-        # The gateway's report was given its 90 seconds, the model's own what was left of
-        # the three minutes; Intel's check was never begun.
-        self.assertEqual([report["timeout"] for report in server.reports], [90, 80])
+        # The model's report was given its 90 seconds, and asked for once more what was
+        # left of the three minutes; Intel's check was never begun.
+        self.assertEqual([report["timeout"] for report in server.plain_reports()],
+                         [90, 80])
         self.assertIsNone(client._deadline)
         # A reply's check is no attestation: it waits as long as it ever did.
         self.assertEqual(client._left(), privacy.TIMEOUT_SECONDS)
@@ -4442,14 +4450,23 @@ class GatewaysOwnReport(unittest.TestCase):
         SealedLore's rule attested it through the gateway: Chutes answers it first, and
         none of its instances would have been attested. Refused, as before, as a 429 is:
         on the provider's side."""
-        server = ShapedNanoGpt(lambda nonce: (429, {"error": "Rate limit exceeded"}),
-                               aci="bound")
+        asked = threading.Event()
+
+        class Limited(ShapedNanoGpt):
+            def get(self, url, params=None, *args, **kwargs):
+                answer = super().get(url, params, *args, **kwargs)
+                if (params or {}).get("report") == "aci":
+                    asked.set()
+                return answer
+
+        def limited(nonce):
+            self.assertTrue(asked.wait(20), "the gateway's report was had, and good")
+            return 429, {"error": "Rate limit exceeded"}
+
+        server = Limited(limited, aci="bound")
         with self.assertRaisesRegex(PrivacyError, "HTTP 429: Rate limit exceeded.*"
                                                   "provider's side.*tried again"):
             server.tee_client(API_URL, "k", "TEE/glm-5.2").attest()
-        self.assertEqual(len([r for r in server.reports
-                              if r["params"].get("report") == "aci"]), 1,
-                         "the gateway's report was had, and good")
 
     def test_the_gateway_stands_in_for_nothing_else(self):
         """Only a relayed report or a 504 asked again: a 400, a 502 or 503, a body
@@ -5116,7 +5133,7 @@ class TheSealingSuiteIsShown(unittest.TestCase):
         session = privacy.PrivacySession.__new__(privacy.PrivacySession)
         session.attestations = {"Tinfoil::glm-5-3": privacy.Attestation(
             model="Tinfoil::glm-5-3", kind=privacy.E2EE, sealing="mlkem768-x25519")}
-        session._lock, session._receipts, session._doubted = threading.Lock(), [], set()
+        session._lock, session._receipts = threading.Lock(), []
         session.strict, session._emit = False, lambda *a: None
         receipt = session.check_reply("Tinfoil::glm-5-3", "c1")
         self.assertEqual((receipt.state, receipt.sealing),

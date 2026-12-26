@@ -151,8 +151,8 @@ class EveryWaitHasALimit(unittest.TestCase):
         from assistant import sealed
         from assistant.privacy import PrivacyError
         enclave = sealed.Enclave("https://nano-gpt.com/relay", verifier=lambda *a: None)
-        enclave._lock.acquire()             # another request's, stuck
-        self.addCleanup(enclave._lock.release)
+        enclave.proof.lock.acquire()        # another request's, stuck
+        self.addCleanup(enclave.proof.lock.release)
         with mock.patch.object(sealed, "WAIT_BEHIND_SECONDS", 0.3):
             started = time.monotonic()
             with self.assertRaises(PrivacyError):

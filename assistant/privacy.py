@@ -56,6 +56,12 @@ sent to it. So is whether its attestation is strict (config.privacy_strict). An
 attestation that proved less than it could - everything that shows the chat window's
 banner amber - is then refused rather than used, and a TEE reply that proved less than a
 verified one has its model attested again too.
+
+What an enclave proved is kept, in memory, for the app's other conversations too
+(KeptAttestations): attesting takes seconds, and a window opened a minute after another
+closed asked for all of it again. No longer than one conversation would have used it, and
+no less strictly held. And it is asked for ahead of the message, as a private window or
+send dialog opens (PrivacySession.attest_ahead), so that it is mostly there by Send.
 """
 
 import base64
@@ -98,8 +104,12 @@ WAIT_BEHIND_SECONDS = ATTEMPT_SECONDS + 60
 PRIVATE_MODE_HOSTS = frozenset({"nano-gpt.com", "api.nano-gpt.com"})
 # How old a TEE/ model's attestation may grow, on the boot clock, before the next send
 # to it attests it again: an enclave restarted, moved or replaced since is found within
-# this, as the end-to-end encrypted one is within sealed.MAX_AGE_SECONDS.
+# this, as the end-to-end encrypted one is within sealed.MAX_AGE_SECONDS. Both are counted
+# from when it was attested, whichever conversation that was for (KeptAttestations).
 TEE_MAX_AGE_SECONDS = 15 * 60
+# How soon a model whose attestation ahead of a message did not hold is asked again ahead
+# of one, as the user types (PrivacySession.attest_ahead). Send asks at once.
+AHEAD_AGAIN_SECONDS = 30
 
 TEE = "tee"
 E2EE = "e2ee"
@@ -131,6 +141,12 @@ NO_GPU_EVIDENCE = "no GPU evidence"
 GPUS_UNVERIFIED = "GPUs unverified"
 NVIDIA_UNCHECKED = "NVIDIA signature unchecked"
 GPU_SHORTFALLS = frozenset({NO_GPU_EVIDENCE, GPUS_UNVERIFIED, NVIDIA_UNCHECKED})
+TCB_UNCHECKED = "Intel TCB unchecked"
+# What an attestation lacks because a service was out of reach just then, and might not
+# the next time it is made: one that lacks any of it serves the conversation it was made
+# for, and is not handed on to another (PrivacySession._attest_tee).
+UNCHECKED_FOR_NOW = frozenset({TCB_UNCHECKED, GPUS_UNVERIFIED, NVIDIA_UNCHECKED,
+                               GATEWAY_UNCHECKED})
 # Chutes' own end-to-end encryption (chutes.py), always partial: the VM image is measured,
 # but the workload in it that makes, binds and uses the encryption key (Chutes' aegis
 # library, a closed binary) is admitted by Chutes' signature, not measured; and the
@@ -1229,6 +1245,11 @@ class TeeClient:
         # else None.
         self._deadline = None
 
+    def _late(self):
+        return PrivacyError(f"{self.model}'s attestation was not done within "
+                            f"{ATTEMPT_SECONDS / 60:g} minutes, and was given up; this "
+                            f"may pass if tried again")
+
     def _left(self, wanted=TIMEOUT_SECONDS):
         """How long a request of the attestation under way may wait: `wanted`, or what is
         left of ATTEMPT_SECONDS when that is less. Refuses once it has passed: asked
@@ -1238,9 +1259,7 @@ class TeeClient:
             return wanted
         left = self._deadline - time.monotonic()
         if left <= 0:
-            raise PrivacyError(f"{self.model}'s attestation was not done within "
-                               f"{ATTEMPT_SECONDS / 60:g} minutes, and was given up; this "
-                               f"may pass if tried again")
+            raise self._late()
         return min(wanted, left)
 
     def _get(self, path, params, route=None, timeout=TIMEOUT_SECONDS):
@@ -1377,16 +1396,25 @@ class TeeClient:
         """attest()'s checks, in their order."""
         # What only the gateway alone stands for, set again if it does this time.
         self.receipt_required = False
-        gateway, unheard = self._attest_gateway()
+        # The two reports at once, each for a nonce of its own: one after the other, a
+        # model was waited for twice (until Dec 2026). What they are held to is as it was,
+        # and the gateway's is judged first.
+        gateways = _alongside(self._attest_gateway, "attest-gateway")
+        timed_out = None
         try:
             body, nonce = self._fetch_attestation()
         except PrivacyError as e:
             # Live (Nov 10 2026, TEE/qwen3.6-27b): "RedPill attestation service took too
             # long to respond", a 504 still after it was asked again (_fetch_attestation).
             # Any other failure refuses, gateway or none: see above.
-            if gateway is not None and getattr(e, "status_code", None) == 504:
-                return self._attest_gateway_alone(gateway, "its own attestation timed out")
-            raise self._refused(e)
+            if getattr(e, "status_code", None) != 504:
+                raise self._refused(e)
+            timed_out = e
+        gateway, unheard = gateways(self._left(ATTEMPT_SECONDS), self._late)
+        if timed_out is not None:
+            if gateway is None:
+                raise self._refused(timed_out)
+            return self._attest_gateway_alone(gateway, "its own attestation timed out")
         if isinstance(body.get("evidence"), list):
             return self._attest_instances(body, nonce, gateway, unheard)
         if isinstance(body.get("all_attestations"), list) and "signing_address" not in body:
@@ -2189,14 +2217,125 @@ def _signs(attestation, receipt_id):
                               or not getattr(attestation, "instances", 0))
 
 
+def _alongside(work, name):
+    """`work` begun on a thread of its own; the function returned gives what it returned,
+    or raises what it raised - or late(), once it has been waited for `seconds`: the
+    thread, a daemon, is then left to finish, and nothing it brings is used."""
+    done, result, failure = threading.Event(), [], []
+
+    def run():
+        try:
+            result.append(work())
+        except BaseException as e:      # handed back to the caller
+            failure.append(e)
+        finally:
+            done.set()
+
+    def answer(seconds, late):
+        if not done.wait(seconds):
+            raise late()
+        if failure:
+            raise failure[0]
+        return result[0]
+
+    threading.Thread(target=run, daemon=True, name=name).start()
+    return answer
+
+
+@dataclass(frozen=True)
+class _TeeAttested:
+    """One attestation of a TEE/ model, and the client that made it, which holds the keys
+    it bound: a model attested again gets a client of its own, so a reply on its way is
+    still checked against the keys it was sent under."""
+
+    client: object
+    attestation: object
+    at: float           # the clock when its check began
+    doubts: int         # its slot's, then: any more since, and it is not used again
+
+
+class _TeeSlot:
+    """A TEE/ model's newest attestation, for every conversation that shares it."""
+
+    def __init__(self):
+        self.asking = threading.Lock()      # held by whoever is attesting it
+        self.newest = None
+        self.doubts = 0
+
+
+class KeptAttestations:
+    """What enclaves proved lately, for the app's private conversations to share
+    (PrivacySession's `kept`): in memory only, and gone when the app ends.
+
+    A conversation used to begin with nothing, and what it learned went with its window, so
+    that a question asked in a new one was attested all over again - some seconds, for a
+    machine that had just proved itself. What is shared is only what the enclave proved,
+    for no longer than one conversation would have used it: from when it was attested, not
+    from when a window closed. The rest is each conversation's own:
+
+    - Strict: an attestation is held to it by every conversation that takes it up, and one
+      that would refuse a kept one has it made again first.
+    - The cache secret a sealed request carries (sealed.Enclave.cache_secret).
+    - Its receipts, and what its replies were checked against.
+
+    And what one conversation learns against an enclave counts for all: a TEE reply whose
+    check failed, a key an enclave says has changed, a sealed reply that did not open.
+
+    Kept by address and key (the key's hash), as a conversation has them. Settings' Check
+    attestation and Test connection share nothing: they ask the enclave."""
+
+    def __init__(self):
+        self._lock = threading.Lock()       # never held while an enclave is asked
+        self._tee = {}
+        self._proofs = {}
+        self._chutes = {}
+
+    @staticmethod
+    def _hashed(key):
+        return hashlib.sha256((key or "").encode("utf-8", "replace")).hexdigest()
+
+    def tee(self, api_url, api_key, model):
+        with self._lock:
+            return self._tee.setdefault((api_url, self._hashed(api_key), model),
+                                        _TeeSlot())
+
+    def proof(self, service, address):
+        """The sealed.Proof of the enclave `service`'s requests go to at `address`."""
+        from . import sealed
+        with self._lock:
+            return self._proofs.setdefault((service, address), sealed.Proof())
+
+    def chutes(self, address, api_key):
+        """Chutes' lists and instances (chutes.ChutesState), as its clients share them."""
+        from .chutes import ChutesState
+        with self._lock:
+            return self._chutes.setdefault((address, self._hashed(api_key)),
+                                           ChutesState())
+
+    def doubt(self, slot):
+        with self._lock:
+            slot.doubts += 1
+
+    def keep(self, slot, attested, now):
+        """`attested` is `slot`'s newest; those of other models grown old go, and with
+        them the clients that made them."""
+        with self._lock:
+            for other in self._tee.values():
+                if other.newest is not None and \
+                        not 0 <= now - other.newest.at < TEE_MAX_AGE_SECONDS:
+                    other.newest = None
+            slot.newest = attested
+
+
 class _Attesting:
     """One model's attestation while it is being made, for the threads that ask for the
     same model meanwhile: they wait for its answer rather than attest it again."""
 
-    def __init__(self):
+    def __init__(self, ahead=False):
         self.done = threading.Event()
         self.attestation = None
         self.error = None
+        self.ahead = ahead      # begun before there was a message to send (attest_ahead)
 
 
 class PrivacySession:
@@ -2223,14 +2362,18 @@ class PrivacySession:
 
     `strict`: strict attestation (config.privacy_strict), fixed for the conversation
     like its models. See ensure() and check_reply().
+
+    `kept`: the KeptAttestations it shares with the app's other conversations; without
+    one, what its enclaves proved is its own.
     """
 
     def __init__(self, api_url, api_key, text_model, vision_model, request_timeout=180,
                  tee_factory=TeeClient, sealed_factory=None, uses=("text", "vision"),
                  premium_model=None, clock=dcap.since_boot, strict=False,
-                 services=None):
+                 services=None, kept=None):
         self.api_url = api_url
         self.api_key = api_key
+        self._shared = kept if kept is not None else KeptAttestations()
         # Tinfoil's and Chutes' addresses and keys, fixed for the conversation as
         # NanoGPT's are: {"tinfoil": (address, key, the origin it was saved for)}.
         self.services = dict(services or {})
@@ -2244,22 +2387,21 @@ class PrivacySession:
         # reading a capture for it, one chosen from the model menu - is at that level or
         # higher, or nothing is sent (enlist).
         from . import levels
-        kept = levels.NONE
+        self.kept = levels.NONE
         for model in self._models:
-            kept = levels.more_private(kept, level_of(model))
-        self.kept = kept
+            self.kept = levels.more_private(self.kept, level_of(model))
         self.request_timeout = request_timeout
         self._tee_factory = tee_factory
         self._sealed_factory = sealed_factory
         self._lock = threading.RLock()
-        self._tee = {}
+        self._tee = {}                  # TEE/ model -> the _TeeAttested it goes by
         self._sealed_by = {}            # service -> its end-to-end encrypted client
         self._attesting = {}            # model -> _Attesting, while it is attested
         self.attestations = {}          # model -> Attestation, newest check
         self._clock = clock
         self._attested_at = {}          # model -> the clock when its newest check began
+        self._ahead = {}                # model -> the clock when it was last asked ahead
         self.strict = bool(strict)
-        self._doubted = set()           # TEE/ models to attest again: see check_reply
         self._refused = set()           # models refused since they last attested well
         self._receipts = []
         # Called with (event, model, detail) from whichever thread is working:
@@ -2270,8 +2412,9 @@ class PrivacySession:
         self._listed = set()            # private/ models the relay's list was read for
 
     @classmethod
-    def start(cls, config, uses=("text", "vision"), wait=True):
-        """The session for a new conversation, or None when Privacy Mode is off.
+    def start(cls, config, uses=("text", "vision"), wait=True, kept=None):
+        """The session for a new conversation, or None when Privacy Mode is off. `kept`:
+        what it shares with the app's others (KeptAttestations).
 
         Raises PrivacyError when it is on and cannot be honoured: an operation must not
         quietly fall back to the ordinary models. `wait` False: as problems() has it, for
@@ -2305,7 +2448,7 @@ class PrivacySession:
                    premium_model=config.private_premium_model.strip(),
                    strict=getattr(config, "privacy_strict", False),
                    services={service: service_settings(config, service)
-                             for service in REFERENCE_SERVICES})
+                             for service in REFERENCE_SERVICES}, kept=kept)
 
     def matches(self, config):
         """Whether a conversation started now would get this session: the same
@@ -2421,9 +2564,10 @@ class PrivacySession:
     def sealed_client(self, model=None):
         """The end-to-end encrypted client `model` is sent through: nano-gpt's Private
         Mode for a private/ one (the default), Tinfoil's own (tinfoil_direct.py) or
-        Chutes' (chutes.py) for theirs. One per service and conversation, so its models
-        share one attestation, renewed as each client says, and a cache secret - ours,
-        random, never stored - lasts exactly as long as the conversation."""
+        Chutes' (chutes.py) for theirs. One per service and conversation, so a cache
+        secret - ours, random, never stored - lasts exactly as long as the conversation.
+        What the enclave proved is shared by its models, renewed as each client says, and
+        with the app's other conversations (KeptAttestations)."""
         service = service_of(model) or "nanogpt"
         # A first client may import the SDK. Build it outside the lock that the
         # model menu needs, then keep one client even if two models started at once.
@@ -2432,12 +2576,14 @@ class PrivacySession:
                 return self._sealed_by[service]
         if service in REFERENCE_SERVICES:
             address, key, saved = self.services.get(service) or ("", "", "")
+            shared = {}
             if service == "tinfoil":
                 from .tinfoil_direct import TinfoilDirectClient as factory
             else:
                 from .chutes import ChutesClient as factory
+                shared["state"] = self._shared.chutes(address, key)
             client = factory(address, key, key_saved_for=saved,
-                             request_timeout=self.request_timeout)
+                             request_timeout=self.request_timeout, **shared)
             # The client names its models by their own ids; the session by
             # their references.
             client.reattested = lambda own, attestation, service=service: \
@@ -2449,6 +2595,9 @@ class PrivacySession:
                 factory = sealed.PrivateModeClient
             client = factory(self.api_url, self.api_key, self.request_timeout)
             client.reattested = self._reattested
+        enclave = getattr(client, "enclave", None)
+        if callable(getattr(enclave, "share", None)):
+            enclave.share(self._shared.proof(service, enclave.relay))
         with self._lock:
             return self._sealed_by.setdefault(service, client)
 
@@ -2457,7 +2606,7 @@ class PrivacySession:
         return next((m for m in self.models() if service_of(m) == service
                      and reference(m)[1] == own), f"{service.title()}::{own}")
 
-    def ensure(self, model):
+    def ensure(self, model, ahead=False):
         """Attest `model`'s enclave if it has not been, or not lately, and return what
         it proved.
 
@@ -2467,9 +2616,11 @@ class PrivacySession:
         its newest attestation bound. The end-to-end encrypted enclave is re-attested by
         sealed.py whenever its proof is five minutes old, before anything is sealed.
         Raises PrivacyError, having sent nothing, when the enclave cannot be trusted.
+        One that proved itself to another of the app's conversations as lately has done so
+        for this one (KeptAttestations).
 
-        A TEE model one of whose replies check_reply doubted is attested again before
-        the next send. With strict attestation, it raises too for an attestation that
+        A TEE model one of whose replies check_reply doubted, in any conversation that
+        shares its attestation, is attested again before the next send. With strict attestation, it raises too for an attestation that
         proved less than it could (Attestation.fell_short), naming what it lacked.
 
         Attesting is network work - several requests, each allowed TIMEOUT_SECONDS, and
@@ -2477,7 +2628,8 @@ class PrivacySession:
         held, so that enlist(), called on the main loop when a model is picked or Send
         pressed, never waits for it. A thread that asks for a model while another is
         attesting it waits, outside the lock, for that one's answer and is given it: a
-        model is never attested twice at once.
+        model is never attested twice at once. `ahead`: for no message yet
+        (attest_ahead).
         """
         if not self.allows(model):
             raise PrivacyError(f"{model} is not one of this private conversation's models; "
@@ -2492,11 +2644,13 @@ class PrivacySession:
             attesting = self._attesting.get(model)
             waiting = attesting is not None
             if not waiting:
-                attesting = self._attesting[model] = _Attesting()
+                attesting = self._attesting[model] = _Attesting(ahead)
         if waiting:
             # Another thread is attesting this model: its answer is this one's too -
             # waited for as long as an attestation may take, and a little more, not for
-            # good.
+            # good. Said again where it was begun ahead of the message that waits now.
+            if attesting.ahead:
+                self._emit("attesting", model)
             if not attesting.done.wait(WAIT_BEHIND_SECONDS):
                 raise PrivacyError(f"{model}'s attestation for another request did not "
                                    f"end within {ATTEMPT_SECONDS / 60:g} minutes; nothing "
@@ -2520,12 +2674,97 @@ class PrivacySession:
 
     def _due(self, model):
         """Whether a TEE/ model must be attested again before anything more is sent to
-        it: its newest attestation is too old, or a reply of it was doubted
-        (check_reply)."""
-        if model in self._doubted:
-            return True
+        it: its newest attestation is too old, or a reply of it was doubted since
+        (check_reply), here or in another conversation."""
+        return not self._holds(self._tee.get(model), self._slot(model))
+
+    def _slot(self, model):
+        return self._shared.tee(self.api_url, self.api_key, model)
+
+    def _holds(self, attested, slot):
+        """Whether `attested`, a _TeeAttested of `slot`'s, may still be gone by."""
+        return (attested is not None and attested.doubts == slot.doubts
+                and 0 <= self._clock() - attested.at < TEE_MAX_AGE_SECONDS)
+
+    def _attest_tee(self, model):
+        """`model`, a TEE/ one, attested: as another conversation lately had it, or now.
+        One at a time for all of them: whoever comes second waits, and finds it done.
+
+        Not taken from another: one that could not be checked in full just then
+        (UNCHECKED_FOR_NOW), and, with Strict, one that would be refused. Those are made
+        again, as they were when each conversation asked for itself, so that a service
+        out of reach for a moment is not held against the model for 15 minutes."""
+        slot = self._slot(model)
+        if not slot.asking.acquire(timeout=WAIT_BEHIND_SECONDS):
+            raise PrivacyError(f"{model} is still being attested for another conversation")
+        try:
+            kept = slot.newest
+            if self._holds(kept, slot):
+                lacking = kept.attestation.fell_short
+                if not UNCHECKED_FOR_NOW.intersection(lacking) and \
+                        not (self.strict and lacking):
+                    return kept
+            started, doubts = self._clock(), slot.doubts
+            client = self._tee_factory(self.api_url, self.api_key, model)
+            attested = _TeeAttested(client, client.attest(), started, doubts)
+            self._shared.keep(slot, attested, started)
+            return attested
+        finally:
+            slot.asking.release()
+
+    def _attest_sealed(self, client, own):
+        """What `client`'s enclave proved, for its model `own`. With Strict, one kept from
+        before that would be refused is made again first, as _attest_tee's is."""
+        proof = getattr(getattr(client, "enclave", None), "proof", None)
+        before = getattr(proof, "verified", None)
+        attestation = client.attest(own)
+        if self.strict and before is not None and attestation.proof is before \
+                and attestation.fell_short:
+            client.enclave.invalidate(before)
+            attestation = client.attest(own)
+        return attestation
+
+    def _attested_now(self, model):
+        """Whether a message to `model` would go without its enclave being asked again.
+        Waits for nothing, and asks nothing."""
+        if model not in self.attestations:
+            return False
+        if kind_of(model) == TEE:
+            return not self._due(model)
+        client = self._sealed_by.get(service_of(model))
+        fresh = getattr(getattr(client, "enclave", None), "fresh", None)
+        if callable(fresh):
+            return fresh()
         age = self._clock() - self._attested_at.get(model, float("-inf"))
-        return not 0 <= age < TEE_MAX_AGE_SECONDS
+        return 0 <= age < TEE_MAX_AGE_SECONDS       # Chutes' instances
+
+    def attest_ahead(self, models):
+        """Attest those of `models` that need it on threads of their own, ahead of a
+        message that is likely to come: a private window or send dialog has opened, or the
+        user is typing. Returns at once; called on the main loop. Nothing of the
+        conversation is sent, or needed.
+
+        Send then finds it done, or waits for what is left of it (ensure). One that is
+        refused is said, as at Send, and Send asks again; as the user types on, it is
+        asked at most every AHEAD_AGAIN_SECONDS."""
+        for model in dict.fromkeys(models):
+            if kind_of(model) is None or not self.allows(model):
+                continue
+            with self._lock:
+                now = self._clock()
+                asked = now - self._ahead.get(model, float("-inf"))
+                if model in self._attesting or self._attested_now(model) \
+                        or 0 <= asked < AHEAD_AGAIN_SECONDS:
+                    continue
+                self._ahead[model] = now
+            threading.Thread(target=self._ensure_ahead, args=(model,), daemon=True,
+                             name="attest-ahead").start()
+
+    def _ensure_ahead(self, model):
+        try:
+            self.ensure(model, ahead=True)
+        except PrivacyError:
+            pass            # said to the window by then (_refuse); nothing was to be sent
 
     def _attest(self, model, kind, known):
         """Attest `model`'s enclave now, telling the listener. No lock is held while the
@@ -2537,7 +2776,7 @@ class PrivacySession:
         announce = known is None or kind == TEE
         if announce:
             self._emit("attesting", model)
-        started = self._clock()
+        started, attested = self._clock(), None
         try:
             if kind == E2EE:
                 client = self.sealed_client(model)
@@ -2550,14 +2789,10 @@ class PrivacySession:
                     # preflight says so too if it goes later.
                     client.check_offered(own)
                     self._listed.add(model)
-                attestation = client.attest(own)
+                attestation = self._attest_sealed(client, own)
             else:
-                with self._lock:
-                    client = self._tee.get(model)
-                    if client is None:
-                        client = self._tee[model] = self._tee_factory(
-                            self.api_url, self.api_key, model)
-                attestation = client.attest()
+                attested = self._attest_tee(model)
+                attestation = attested.attestation
             lacking = attestation.fell_short if self.strict else []
             if lacking:
                 raise PrivacyError(
@@ -2581,7 +2816,7 @@ class PrivacySession:
             self._refuse(model, message)
             raise PrivacyError(f"{message}; nothing was sent") from e
         self._accept(model, attestation, started,
-                     announce or known.detail != attestation.detail)
+                     announce or known.detail != attestation.detail, attested)
         return attestation
 
     def _refuse(self, model, message):
@@ -2589,16 +2824,22 @@ class PrivacySession:
             self._refused.add(model)
         self._emit("refused", model, message)
 
-    def _accept(self, model, attestation, started, changed):
+    def _accept(self, model, attestation, started, changed, attested=None):
         """Keep `attestation` as `model`'s, and tell the window when it says something
         new - or when the model was refused since it last attested well, whose banner
         would otherwise stay red over messages that went. One the sealed client made
         goes back to it: only now, Strict and all, may anything be sealed to its proof
-        (PrivateModeClient.accept)."""
+        (PrivateModeClient.accept). `attested`: a TEE/ model's _TeeAttested, whose keys
+        its replies are checked against from here on."""
+        # When the enclave proved it, which may have been for another conversation.
+        made = getattr(attestation.proof, "checked_at", None)
+        if made:
+            attestation.checked_at = made
         with self._lock:
             self.attestations[model] = attestation
             self._attested_at[model] = started
-            self._doubted.discard(model)
+            if attested is not None:
+                self._tee[model] = attested
             recovered = model in self._refused
             self._refused.discard(model)
         if attestation.kind == E2EE:
@@ -2660,7 +2901,7 @@ class PrivacySession:
                                  if sealing else ""),
                               sealing=sealing)
         else:
-            client = self._tee.get(model)
+            client = getattr(self._tee.get(model), "client", None)
             if client is None:
                 receipt = Receipt(model, TEE, UNCHECKED,
                                   "the enclave had not been attested")
@@ -2683,7 +2924,7 @@ class PrivacySession:
             signs = _signs(self.attestations.get(model), receipt_id)
             if receipt.state == FAILED or (self.strict and signs
                                            and receipt.state in (UNCHECKED, SIGNED)):
-                self._doubted.add(model)
+                self._shared.doubt(self._slot(model))
                 receipt.doubted = True
         self._emit("receipt", model, receipt)
         return receipt

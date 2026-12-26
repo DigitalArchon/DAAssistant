@@ -33,8 +33,9 @@ What does not:
   password written into an address only to that address.
 - **Nothing of yours is sent on the app's own initiative.** The app has no telemetry,
   crash reporting or update check of its own, has never sent any, and keeps the reporting
-  built into the libraries it uses off (see [No telemetry](#no-telemetry)). In the background the app only
-  refreshes the providers' model lists.
+  built into the libraries it uses off (see [No telemetry](#no-telemetry)). In the
+  background the app only refreshes the providers' model lists and, once a private window
+  or send dialog is open, attests the model it would send to, before you send.
 - **Looking a word up in your dictionaries, and searching or reading the encyclopedia
   DVD**, happen on this computer. A question you ask about them goes to the model like
   any other, with what it is about: the entries shown, the articles you tagged, or the
@@ -61,15 +62,15 @@ plain http, and only on this machine, on your local network or as a Tor onion se
 | Anthropic (`api.anthropic.com`) | When you send to one of its models, and for its model list | The conversation, the model's name, and Anthropic's key (its `x-api-key` header) | Any other key |
 | Chutes, ordinary models (`llm.chutes.ai`, or `claude.chutes.ai` speaking Anthropic's API) | When you send to one of its models that is not `-TEE` | The conversation, in the clear, and Chutes' key | Any other key |
 | Chutes' model list (`llm.chutes.ai/v1/models`) | As other model lists | Nothing: it is public, fetched with no key | Anything of yours |
-| Chutes' end-to-end encryption (`api.chutes.ai`) for its `-TEE` models (preliminary) | Before each message: its instances (`/e2e/instances`, with the key), their evidence for a random nonce of ours (`/chutes/…/evidence` without the key, or one instance's with it), its published measurements (no key); then the message (`/e2e/invoke`) | The message sealed to one attested instance's key; in the clear beside it, Chutes' key, the model's chute and instance, a single-use nonce. Chutes sees your account, the model, the timing, the sizes and the cost; the instance's operator, ciphertext | The text |
-| Tinfoil's own API (`inference.tinfoil.sh` alone) (preliminary) | Its V3 attestation document, for a random nonce of ours (no key), before a message once the attestation is five minutes old or past the deadline the document names; the model list (no key); and each message | The message sealed end to end to the attested router - post-quantum, with ML-KEM-768 and X25519 - over a connection pinned to its attested TLS key, with Tinfoil's key. Tinfoil sees your account, the model, the timing, the sizes and the cost | The text: only the attested enclave can open it. Nothing is fetched from GitHub, AMD, Intel or Tinfoil's other services for it: the document carries what it is checked against |
+| Chutes' end-to-end encryption (`api.chutes.ai`) for its `-TEE` models (preliminary) | Before each message: its instances (`/e2e/instances`, with the key), their evidence for a random nonce of ours (`/chutes/…/evidence` without the key, or one instance's with it), its published measurements (no key), all but the message itself also ahead of it, in Privacy Mode ([when](#when-a-model-is-attested)); then the message (`/e2e/invoke`) | The message sealed to one attested instance's key; in the clear beside it, Chutes' key, the model's chute and instance, a single-use nonce. Chutes sees your account, the model, the timing, the sizes and the cost; the instance's operator, ciphertext | The text |
+| Tinfoil's own API (`inference.tinfoil.sh` alone) (preliminary) | Its V3 attestation document, for a random nonce of ours (no key), before a message, or [ahead of one](#when-a-model-is-attested) in Privacy Mode, once the attestation is five minutes old or past the deadline the document names; the model list (no key); and each message | The message sealed end to end to the attested router - post-quantum, with ML-KEM-768 and X25519 - over a connection pinned to its attested TLS key, with Tinfoil's key. Tinfoil sees your account, the model, the timing, the sizes and the cost | The text: only the attested enclave can open it. Nothing is fetched from GitHub, AMD, Intel or Tinfoil's other services for it: the document carries what it is checked against |
 | NanoGPT's web search (`/api/web`) | When a request has **Search the web** ticked | The search query, the search provider chosen, and NanoGPT's key. The query is written by your text model, which is sent the turn to write it from, or, with **Let the model write the search query** off, taken from your message | The rest of the conversation. NanoGPT passes the query to the search provider (Perplexity by default; Linkup, which keeps nothing, for an account that requires zero data retention) |
 | The providers' model lists | At start-up when a list is over six hours old, after Settings are saved, from **Browse…**, and before a request to a provider with no list yet | The provider's key where it takes one (NanoGPT, OpenRouter, your endpoint's) | Anything of yours. nano-gpt's list of end-to-end encrypted models is public, and fetched with no key |
-| nano-gpt's TEE checks (Privacy Mode, `TEE/` models) | Before the first message to a model, and before a message once its attestation is 15 minutes old; on **Check attestation**; after each reply | For an attestation, the model's name and a random nonce; for a reply's check, its id or receipt id, and the route its headers named. NanoGPT's key | Your messages: those go with the request itself |
+| nano-gpt's TEE checks (Privacy Mode, `TEE/` models) | Before a message to a model, or [ahead of one](#when-a-model-is-attested), when it has not been attested in the last 15 minutes; on **Check attestation**; after each reply | For an attestation, the model's name and a random nonce; for a reply's check, its id or receipt id, and the route its headers named. NanoGPT's key | Your messages: those go with the request itself |
 | nano-gpt's Private Mode relay (Privacy Mode, `private/` models) | Before each message (a preflight that names the model), and with it | The message sealed end to end; nano-gpt sees your account, the model, the timing, the sizes and the cost | The text: only the attested enclave can open it |
 | Intel (`api.trustedservices.intel.com`, `certificates.trustedservices.intel.com`) | When a TEE/ enclave is attested, and by Tinfoil's client for an Intel TDX one behind nano-gpt's relay | Which platform the quote comes from, to fetch Intel's signed TCB information, revocation lists and quoting enclave identity | No key, nothing you wrote |
 | NVIDIA (`nras.attestation.nvidia.com`) | When a TEE/ enclave with GPUs is attested | The GPU evidence nano-gpt relayed, with the app's own nonce; and a request for NVIDIA's public keys | No key, nothing you wrote |
-| Tinfoil (`github-proxy.tinfoil.sh`, `kds-proxy.tinfoil.sh`) and Sigstore (`tuf-repo-cdn.sigstore.dev`) | When a `private/` enclave is attested: before its first message, before a message once its attestation is five minutes old, and on **Check attestation** | Requests for the router's release and its Sigstore record, for AMD's certificate for the enclave's processor, and for Sigstore's trust root | No key, nothing you wrote. The enclave's own report comes through nano-gpt's relay |
+| Tinfoil (`github-proxy.tinfoil.sh`, `kds-proxy.tinfoil.sh`) and Sigstore (`tuf-repo-cdn.sigstore.dev`) | When a `private/` enclave is attested: before a message, or [ahead of one](#when-a-model-is-attested), when it has not been attested in the last five minutes, and on **Check attestation** | Requests for the router's release and its Sigstore record, for AMD's certificate for the enclave's processor, and for Sigstore's trust root | No key, nothing you wrote. The enclave's own report comes through nano-gpt's relay |
 | RedPill (`api.redpill.ai`) | Only with **Name the provider behind each TEE reply** on (Settings > Privacy, off by default), after a TEE/ reply whose signed receipt holds, at most once a session | The session's id, which the receipt names | Your messages and any key. It goes directly, not through nano-gpt: RedPill sees this computer's internet address (or your proxy's) and that one of its models was used around then. See [Naming the provider](#naming-the-provider-behind-a-tee-reply) |
 | Your web browser | When you click a link in an answer, an article or a dictionary entry | The link, handed to the browser | A plain http link to the internet opens only after you say so, in a dialog that names it |
 
@@ -311,6 +312,35 @@ private models cannot be used, nothing is sent: it never falls back to the ordin
 Its models may be Tinfoil's or Chutes' `-TEE` ones as well as nano-gpt's, each sealed by
 its own client with the address and key Settings had when the conversation started; a
 conversation moves only to a model at the same level of privacy or higher.
+
+### When a model is attested
+
+Nothing is sent to a private model whose attestation is older than its limit: 15 minutes
+for nano-gpt's `TEE/` models and Chutes', five for its `private/` models and Tinfoil's,
+time the computer spent asleep included. Within that:
+
+- **It is asked for early.** When a private chat window or send dialog opens, or a message
+  is being typed in one, the model it would go to is attested if it is due, so that Send
+  need not wait for it. What goes out is what the table above lists for an attestation,
+  the model's name among it, and nothing of what you typed: a service that answers these
+  requests can tell that a private window is open, even if you then send nothing. A
+  dictionary window and **Search Encyclopedia** ask nothing until a message is typed.
+- **It is shared.** What an enclave proved serves every private conversation at that
+  address (for a `TEE/` model or Chutes', with that key too), for no longer than it would
+  have served the one that asked: its age counts from when it was attested, not from when
+  a window closed. It is kept in memory only, and is gone when the app quits.
+- **It is held to as much.** A conversation with Strict on holds a shared attestation to
+  Strict, and has one that falls short made again before it refuses. A new conversation
+  does not take over a `TEE/` attestation some of whose checks could not be made (Intel's
+  or NVIDIA's services, or the gateway's report, out of reach): it asks for its own.
+- **A doubt counts for all.** A `TEE/` reply whose check failed, a key an enclave says has
+  changed, or a sealed reply that did not open, in one conversation has the model attested
+  again before any of them sends it anything more.
+- **What is not shared**: a conversation's messages, its receipts, and the secret its
+  sealed requests carry for the prompt cache, which each conversation with a `private/`
+  or Tinfoil model has of its own, so that it links none of them to another.
+
+**Check attestation** and **Test connection** in Settings use none of it: they always ask.
 
 ### End-to-end encrypted models (`private/`)
 

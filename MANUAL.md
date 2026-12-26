@@ -358,9 +358,9 @@ else is said of it: nothing is ever sent there in the clear.
   older attestation. (NanoGPT's `private/` models are attested with Tinfoil's older
   format, through NanoGPT's relay, as before, until that relay serves the V3 one.)
 
-Outside Privacy Mode a Tinfoil model, or a Chutes `-TEE` one, is still sealed and
-attested before each request; the web search is never run for it, since the query would
-go out in the clear.
+Outside Privacy Mode a Tinfoil model, or a Chutes `-TEE` one, is still sealed, to an
+enclave attested before the request goes; the web search is never run for it, since the
+query would go out in the clear.
 
 ## Choosing models
 
@@ -574,6 +574,27 @@ refused; a config still naming it is moved to today's default. (Since Nov 10 202
 attested through RedPill's gateway instead: see below.) **Check attestation** in
 Settings attests both enclaves on the spot, which is free; **Test connection** sends the
 private text model one short request, checked end to end.
+
+**When a model is attested.** Attesting takes a few seconds, so the app does it early and
+does not repeat it needlessly:
+
+- It starts when a private chat window or compose dialog opens, and again as you type if
+  what was attested has grown old, so that it is mostly done by the time you send. Only
+  the attestation's own requests are made: nothing you type is part of them. Windows that
+  open to read something on this computer - a dictionary entry, **Search Encyclopedia** -
+  contact nobody until you type a message in them.
+- What an enclave proved serves all your private conversations, a window opened after
+  another has closed included, until it is 15 minutes old for a `TEE/` model or a Chutes
+  one, five minutes for a `private/` or a Tinfoil one. Its age counts from when it was
+  attested, not from when a window closed. A conversation with **Strict** on holds it to
+  Strict all the same. A new window asks again for itself where Intel's or NVIDIA's
+  services, or the gateway's report, were out of reach the time before.
+- An answer whose check failed, or an enclave whose key has changed, in one conversation
+  has the model attested again for all of them.
+- It is kept in memory only, and is gone when the app quits. **Check attestation** never
+  uses it: it always asks the enclave.
+
+(Up to 4.10.0 every conversation attested its models for itself, and only once you sent.)
 
 What you see:
 

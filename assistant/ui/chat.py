@@ -372,6 +372,11 @@ PLACE_JS = ("function place(h){var t=document.querySelectorAll('body > .turn');"
 
 
 class ChatWindow(Gtk.Window):
+    # Whether the window is opened to ask something: a private one then has its model
+    # attested as it opens (_attest_ahead). Not one opened to look something up on this
+    # computer, which contacts nobody until a message is typed.
+    ASKS_AT_ONCE = True
+
     def __init__(self, app, title, conversation, image_base64=None, first_model=None,
                  image_first=True, autostart=False, web_search=None, preflight=None,
                  system=None, privacy=None, screenshot=None, lookup=None,
@@ -645,6 +650,12 @@ class ChatWindow(Gtk.Window):
         self._sync_pages()
         if autostart:
             self._start_stream()
+        elif self.ASKS_AT_ONCE and lookup is None:
+            self._attest_ahead()
+        # And as a message is typed: the first of a window that is mostly read in, or one
+        # after a while, when what was attested has grown old.
+        self.entry.get_buffer().connect(
+            "changed", lambda buf: buf.get_char_count() and self._attest_ahead())
         if lookup is not None:
             # The search box has the keyboard, the word in it selected: if it is not
             # the word wanted, typing replaces it - no click first.
@@ -797,6 +808,7 @@ class ChatWindow(Gtk.Window):
             self._refresh_privacy_banner()
         self._choice = key
         self._sync_model_display()
+        self._attest_ahead()
         return True
 
     def _choose_other(self, then):
@@ -897,6 +909,13 @@ class ChatWindow(Gtk.Window):
             self.header.set_subtitle(model + self._where(model))
 
     # ---- privacy ----------------------------------------------------------
+
+    def _attest_ahead(self):
+        """In a private conversation, have the model the next message goes to attested
+        now, off the main loop, rather than at Send (PrivacySession.attest_ahead). Nothing
+        while a request is under way, which does its own."""
+        if self.privacy is not None and self._cancel is None and not self._destroyed:
+            self.privacy.attest_ahead([self.current_model])
 
     def privacy_uses(self):
         """Which private models this conversation would need, were it made private
@@ -1068,9 +1087,16 @@ class ChatWindow(Gtk.Window):
             self._privacy_refused = detail
             self._refused_retired = False
             self._refresh_privacy_banner()
+            if self._cancel is None:
+                # Asked ahead of a message (_attest_ahead): there is no request whose
+                # error would say it.
+                self._set_status(f"{model} is not attested yet: it is asked again when "
+                                 f"you send")
         elif event == "retired":
             self._retired[model] = detail.offered
-            self._retired_pending = model
+            # Another is offered when a question of the user's could not go
+            # (_show_error), not while one is only being typed.
+            self._retired_pending = model if self._cancel is not None else None
             self._refused_retired = True
             self._refresh_privacy_banner()
             self._sync_model_display()

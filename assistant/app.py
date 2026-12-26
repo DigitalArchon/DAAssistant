@@ -111,6 +111,9 @@ class Assistant:
         keychain.when_answering(lambda: GLib.idle_add(self._keyring_answered))
         proxy.apply(self.config)
         self.client = LLMClient(self.config)
+        # What private models' enclaves proved lately, for every private conversation to
+        # share: a window opened soon after another need not ask again.
+        self.attested = privacy_module.KeptAttestations()
         self._import_private_client()
         self.capture = CaptureManager()
         self.dictionaries = Library(self.config)
@@ -474,7 +477,8 @@ class Assistant:
                 continue
             try:
                 session = privacy_module.PrivacySession.start(
-                    self.config, uses=window.privacy_uses(), wait=False)
+                    self.config, uses=window.privacy_uses(), wait=False,
+                    kept=getattr(self, "attested", None))
             except privacy_module.PrivacyError as e:
                 window.hold_for_privacy(str(e).removesuffix(" Nothing was sent."))
                 held += 1
@@ -507,7 +511,8 @@ class Assistant:
         operation must not go ahead on the ordinary models instead. `uses` is which of
         the private models the operation needs; see PrivacySession."""
         try:
-            return privacy_module.PrivacySession.start(self.config, uses=uses, wait=False)
+            return privacy_module.PrivacySession.start(
+                self.config, uses=uses, wait=False, kept=getattr(self, "attested", None))
         except privacy_module.PrivacyError as e:
             self.notify(str(e), urgency="normal")
             return False
@@ -533,13 +538,20 @@ class Assistant:
             if privacy is None and self.config.privacy_mode:
                 try:
                     privacy = route["privacy"] = privacy_module.PrivacySession.start(
-                        self.config, uses=uses(), wait=False)
+                        self.config, uses=uses(), wait=False,
+                        kept=getattr(self, "attested", None))
                 except privacy_module.PrivacyError as e:
                     refused = (str(e).removesuffix(" Nothing was sent.")
                                + " Nothing will be sent until you choose models that "
                                  "can be used in Settings > Privacy, or switch Privacy "
                                  "Mode off.")
-            dialog.set_route(privacy, None if refused else plan_for(privacy), refused)
+            plan = None if refused else plan_for(privacy)
+            dialog.set_route(privacy, plan, refused)
+            if privacy is not None and not refused:
+                # The models the plan names, attested while the dialog is read rather than
+                # at Send. A private request never searches: read unticked.
+                named = plan(False) if callable(plan) else plan
+                privacy.attest_ahead([model for model, _job in named or []])
 
         self._reviews.append(refresh)
         dialog.connect("destroy", lambda _w: self._reviews.remove(refresh))
@@ -1306,7 +1318,7 @@ class Assistant:
         try:
             return privacy_module.PrivacySession.start(
                 self.config.detached(privacy_mode=True), uses=(self._answer_role(),),
-                wait=False)
+                wait=False, kept=getattr(self, "attested", None))
         except privacy_module.PrivacyError as e:
             why = str(e).removesuffix(" Nothing was sent.").removeprefix(
                 "Privacy Mode is on, but ")

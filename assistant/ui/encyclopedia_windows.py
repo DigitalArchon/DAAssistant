@@ -47,6 +47,8 @@ def open_reader(app, encyclopedia, target, highlight=None):
 
 
 class SearchEncyclopediaWindow(ChatWindow):
+    ASKS_AT_ONCE = False        # opened to read, all of it on this computer
+
     def __init__(self, app, encyclopedia, query=None, target=None, highlight=None,
                  privacy=None, search_now=False):
         super().__init__(app, "Search Encyclopedia", [], web_search=False,

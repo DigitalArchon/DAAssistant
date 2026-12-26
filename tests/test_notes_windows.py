@@ -436,7 +436,7 @@ class WhichModels(unittest.TestCase):
             setattr(config, key, value)
         started, opened, told = [], [], []
 
-        def session(given, uses, wait):
+        def session(given, uses, wait, kept=None):
             started.append(given)
             return "a private session"
         app = types.SimpleNamespace(

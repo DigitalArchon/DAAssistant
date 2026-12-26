@@ -59,6 +59,16 @@ def _offline(url, **_kwargs):
 
 _models._get = _models._post = _offline
 
+# Nor is a private model attested ahead of a message, as a private window or dialog opens
+# (privacy.PrivacySession.attest_ahead): many tests open one, whose models are nano-gpt's.
+# A test of it, with an enclave of its own, puts attest_ahead back.
+from assistant import privacy as _privacy  # noqa: E402
+
+if not hasattr(_privacy, "attests_ahead"):      # this file can be imported under two names
+    _privacy.attests_ahead = _privacy.PrivacySession.attest_ahead
+attest_ahead = _privacy.attests_ahead
+_privacy.PrivacySession.attest_ahead = lambda _self, _models: None
+
 # Nor does any test ask the desktop's own Secret Service whether it is locked
 # (keychain._state): xvfb hides windows only, the session bus is still the real one. A
 # test that asks puts a stand-in of its own in place (and this back after it).

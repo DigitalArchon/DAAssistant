@@ -259,14 +259,18 @@ class TheTwoLocksAgree(unittest.TestCase):
         self.assertIn("pysocks", self.pins("packaging/appimage/requirements.lock"))
         self.assertIn("socksio", self.pins("packaging/private-mode.lock"))
 
-    def test_markdown_is_not_the_release_that_is_slow_on_links(self):
-        """Python-Markdown 3.11.4 takes time quadratic in the links of one paragraph: an
-        answer with 1,000 took 20 seconds to draw. A relock must not take it."""
+    def test_the_answers_renderers_are_not_ones_some_text_keeps_busy(self):
+        """Before Python-Markdown 3.11.5 some text takes time quadratic in its length (an
+        answer with 1,000 links took 3.11.4 20 seconds to draw), and before Pygments 2.21.1
+        some code does. A relock must not go back."""
         with open(os.path.join(ROOT, "packaging/appimage/requirements.in"),
                   encoding="utf-8") as f:
-            self.assertRegex(f.read(), r"(?m)^markdown!=3\.11\.4$")
-        self.assertNotEqual(self.pins("packaging/appimage/requirements.lock")["markdown"],
-                            "3.11.4")
+            wanted = f.read()
+        locked = self.pins("packaging/appimage/requirements.lock")
+        for name, floor in (("markdown", "3.11.5"), ("pygments", "2.21.1")):
+            self.assertRegex(wanted, rf"(?m)^{name}>={re.escape(floor)}$")
+            self.assertGreaterEqual([int(n) for n in locked[name].split(".")],
+                                    [int(n) for n in floor.split(".")], name)
 
     def test_sigstore_and_tuf_are_of_the_lines_the_sdk_guard_is_written_for(self):
         """assistant/sdk_guard.py rests on sigstore 4.5's and TUF 7.0's internals: a patch

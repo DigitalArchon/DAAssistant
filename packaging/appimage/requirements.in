@@ -10,11 +10,13 @@ certifi>=2026.11.20
 # repeated multi-member gzip, negative chunk sizes and a Brotli loop (GHSA-rhw4-jf8v-p749,
 # GHSA-8qhf-47q9-4g2j, GHSA-3964-798m-7ccq, GHSA-c576-wqhc-7pm8; Dec 2026).
 urllib3>=2.8.1
-# Python-Markdown, which draws every answer: 3.11.4 takes time quadratic in the links
-# of a paragraph (300 took 1.8 s, 1,000 took 20 s, against 0.06 s in 3.11.3; Dec 2026),
-# which a relock must not take.
-markdown!=3.11.4
-pygments
+# Python-Markdown, which draws every answer: before 3.11.5 some text takes time quadratic
+# in its length (3,000 "[" took 1.2 s in 3.11.3 against 0.01 s; Dec 2026), and 3.11.4
+# does for the links of a paragraph too (1,000 took 20 s).
+markdown>=3.11.5
+# Pygments, which colours the code in them: 2.21.1 fixes lexers that some code kept busy
+# for very long, or for ever (Dec 2026).
+pygments>=2.21.1
 pillow
 python-xlib
 # TEE attestation's checks (dcap.py, nras.py, privacy.py) and the receipts' Ed25519.

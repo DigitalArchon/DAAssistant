@@ -116,8 +116,17 @@ class PutBack(unittest.TestCase):
 
     def test_a_price_is_written_out_as_the_gateway_writes_it(self):
         for price, text in ((193800, "0.0001938"), (11350, "0.00001135"), (0, "0"),
-                            (26475200, "0.0264752"), (2 * 10 ** 9, "2"), (6, "0.000000006")):
+                            (26475200, "0.0264752"), (2 * 10 ** 9, "2"),
+                            (10000, "0.00001"), (9999, "9.999e-6"), (4050, "4.05e-6"),
+                            (9000, "9e-6"), (300, "3e-7"), (6, "6e-9")):
             self.assertEqual(tee_price.written(price), text)
+
+    def test_a_short_replys_price_is_written_with_an_exponent(self):
+        """Live (Dec 26 2026): 26 of 36 replies of TEE/glm-5.3-flash, the short ones."""
+        came = at_its_end("ok", sent=17, answered=3)[1]
+        signed = came.replace(b'"cached_tokens":0}}', b'"cached_tokens":0},"cost":4.05e-6}')
+        self.assertNotEqual(signed, came)
+        self.assertEqual(restored(signed, came), "4.05e-6")
 
 
 class NothingElse(unittest.TestCase):

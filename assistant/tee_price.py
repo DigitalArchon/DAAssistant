@@ -2,11 +2,11 @@
 
 RedPill's gateway signs the hash of the exact bytes it returns, and ends a reply with
 what it cost, in `usage`: "cost":0.0001938. Since Dec 2026 nano-gpt takes that field out
-on the way, streams included, and says only that it changed the reply (privacy.says_altered),
-so the bytes that come are not those signed. Live on Dec 26 2026, that field was all it
+on the way, streams included, and says only that it changed the reply
+(privacy.says_altered), so the bytes that come are not those signed. Live on Dec 26 2026 that field was all it
 took out, for every model RedPill serves but the one whose replies it rewrites
-(privacy.REBUILT_STREAMS): with it put back, eight replies of eight, up to 633 KB long,
-had the very hash that was signed.
+(privacy.REBUILT_STREAMS): with it put back, every reply tried, from a few words to
+633 KB, had the very hash that was signed.
 
 So a reply whose hash is not the one signed is tried again with a price put back
 (restored). Finding one that fits is proof, not a guess: the hash is SHA-256's, of every
@@ -106,7 +106,12 @@ def _places(data):
 
 
 def written(price):
-    """A price as the gateway writes it: 0.0001938, never 1.938e-4."""
+    """A price as the gateway writes it, which is as Rust writes a number: 0.00001135,
+    but 4.05e-6 for one below a hundred-thousandth of a dollar, a short reply's."""
+    if 0 < price < 10 ** 4:
+        digits = str(price)
+        first, rest = digits[0], digits[1:].rstrip("0")
+        return f"{first}{'.' if rest else ''}{rest}e{len(digits) - 10}"
     whole, rest = divmod(price, 10 ** 9)
     return f"{whole}.{rest:09d}".rstrip("0").rstrip(".")
 

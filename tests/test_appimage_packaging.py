@@ -241,7 +241,7 @@ class TheTwoLocksAgree(unittest.TestCase):
         def version(text):
             return tuple(int(part) for part in text.split("."))
 
-        self.assertGreaterEqual(version(floor.group(1)), (50, 0, 2))
+        self.assertGreaterEqual(version(floor.group(1)), (51, 0, 1))
         for lock in ("packaging/appimage/requirements.lock", "packaging/private-mode.lock"):
             self.assertGreaterEqual(version(self.pins(lock)["cryptography"]),
                                     version(floor.group(1)), lock)

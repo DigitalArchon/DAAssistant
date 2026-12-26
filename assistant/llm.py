@@ -12,14 +12,13 @@ Details that matter:
 """
 
 import gzip
-import hashlib
 import json
 import time
 
 import requests
 
 from . import (levels, models as catalogue, netguard, privacy as privacy_module, prompts,
-               providers, safejson, services, websearch)
+               providers, safejson, services, tee_price, websearch)
 from .streams import LineTooLong, read_lines
 from .privacy import ModelRetired, PrivacyError
 
@@ -1251,8 +1250,9 @@ class LLMClient:
             say("Receiving from the attested enclave…")
             # The reply's record names the hash of the exact bytes its stream carried:
             # every one is hashed as it is read, [DONE] and whatever follows it too.
-            digest = hashlib.sha256()
-            lines = self._hashed_lines(response, digest)
+            # And kept, for the price nano-gpt takes out of it to be put back (tee_price).
+            carried = tee_price.Carried(catalogue.rates_for(attested, model))
+            lines = self._hashed_lines(response, carried)
             try:
                 result = self._consume(lines, cancel, on_delta, [])
                 whole = (result is not None and result["done"]
@@ -1266,7 +1266,8 @@ class LLMClient:
                                      or headers.get("X-TEE-Signature-Id")),
                       "route": headers.get("X-TEE-Verification-Route"),
                       # A stream that broke or was cut short has no whole to compare.
-                      "body_hash": "sha256:" + digest.hexdigest() if whole else None,
+                      "body_hash": "sha256:" + carried.hexdigest() if whole else None,
+                      "carried": carried if whole else None,
                       # nano-gpt's own word that it changed the reply on its way.
                       "altered": privacy_module.says_altered(headers),
                       "sent_at": sent_at}

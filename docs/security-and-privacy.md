@@ -415,14 +415,19 @@ keeps of it, signed by the attested key, and the app hashes every byte of the re
 it arrives:
 
 - *TEE · verified*: the attested key signed the record of the exact text that arrived,
-  and RedPill's receipt for it, where it came, holds.
+  and RedPill's receipt for it, where it came, holds. By late December 2026 nano-gpt takes
+  one field out of every reply of a model RedPill serves, after it was signed: the price
+  RedPill charged. The app looks for that price, on your computer and asking nobody, and
+  puts it back in the bytes that came. A price that gives them the signed hash proves that
+  the field was all that was missing: SHA-256 covers every byte, and nothing but a number
+  called `cost`, in the reply's token counts, is ever put in. The badge's tooltip says when
+  this was done.
 - *TEE · signed, text not compared*: signed by the attested key, but the text could not
-  be compared: nano-gpt said, in a header of the reply, that it changed it after it was
-  signed (by late December 2026, every reply of a model RedPill serves), or the reply was
-  cut short and has no whole. What this leaves to nano-gpt's word is what it changed: the
-  header is its own, and no signature covers it. `private/` models have no such gap.
-- *TEE · check failed*: signed by another key, for other text with no word from nano-gpt
-  that it changed the reply, or its receipt does not hold: another key, another reply, or
+  be compared: nano-gpt rewrites the model's replies (`TEE/gemma-4-31b-it`), the reply was
+  cut short and has no whole, or nano-gpt said it changed the reply and the price could not
+  be found in the three seconds given to it. What was changed is then nano-gpt's word.
+- *TEE · check failed*: signed by another key, for text that differs in more than that
+  price, or its receipt does not hold: another key, another reply, or
   one the gateway served before this request was sent (an earlier exchange handed back
   whole). A receipt must have been served after
   the request went and before it was checked, five minutes either way for the two

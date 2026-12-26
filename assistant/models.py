@@ -670,6 +670,18 @@ def cached_for(config, model_id):
     return load_cache(max_age=None, url=source.models_url, provider=source.id)
 
 
+def rates_for(config, model_id):
+    """What the provider's list says `model_id` costs, as tee_price has it: thousandths
+    of a dollar per million tokens (sent, answered, None) - or None."""
+    model = resolve(cached_for(config, model_id) or [], model_id) or {}
+    if model.get("price_unit") != "per_million_tokens":
+        return None
+    prices = [model.get("prompt_price"), model.get("completion_price")]
+    if not all(isinstance(price, (int, float)) and 0 <= price < 1000 for price in prices):
+        return None
+    return (*(round(price * 1000) for price in prices), None)
+
+
 EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"]
 
 

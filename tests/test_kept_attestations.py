@@ -86,21 +86,24 @@ class ATeeModelsAttestation(Sessions):
         self.assertEqual(second.check_reply(TEXT, "chatcmpl-1", body_hash=came).state,
                          privacy.VERIFIED)
 
-    def test_a_reply_nano_gpt_says_it_changed_has_no_model_attested_again(self):
+    def test_a_reply_whose_price_was_taken_out_has_no_model_attested_again(self):
         """Live (Dec 26 2026), every reply of TEE/glm-5.3 is one: each read "failed", and
-        the model was attested again before every message, in every window."""
+        the model was attested again before every message, in every window. One changed in
+        any other way still has it attested again."""
         from assistant.llm import LLMClient
-        server = FakeNanoGpt(signed_bytes=b"as the gateway signed it", receipts=True,
-                             tied="e2ee")
+        server = FakeNanoGpt(receipts=True, tied="e2ee")
+        server.usage = {"prompt_tokens": 19, "completion_tokens": 38}
+        priced = server.stream().replace(b":38}", b':38,"cost":0.0001938}')
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         client = LLMClient(Config(os.path.join(folder, "c.json")))
         client.session = server
         client.config.api_key, client.config.api_url = "k", API_URL
-        for says, state, asked in (("sanitized", privacy.SIGNED, 1),
-                                   (None, privacy.FAILED, 1), ("sanitized",
-                                                               privacy.SIGNED, 2)):
-            server.says = says
+        server.says = "sanitized"
+        for signed, state, asked in ((priced, privacy.VERIFIED, 1),
+                                     (b"something else", privacy.FAILED, 1),
+                                     (priced, privacy.VERIFIED, 2)):
+            server.signed_bytes = signed
             session = self.session(server)
             client.stream(TEXT, [{"role": "user", "content": "hi"}], privacy=session)
             self.assertEqual(session.pop_receipt().state, state)

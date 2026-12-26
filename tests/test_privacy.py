@@ -210,12 +210,17 @@ class FakeNanoGpt:
         self.records_asked = []
         self._keyset, self._making_keyset = None, threading.Lock()
         self.says = None                # how it says it passed the reply on, if at all
+        self.usage = None               # what a last event says the reply took, if it does
         self.gets = []
         self.posts = []
         self.lookups = []           # the headers of each lookup of a reply's record
 
     def lines(self):
         lines = sse_lines(self.reply)
+        if self.usage:
+            lines.insert(-1, b"data: " + json.dumps({"id": "chatcmpl-42", "choices": [],
+                                                     "usage": self.usage},
+                                                    separators=(",", ":")).encode())
         return lines[:-1] if self.cut else lines
 
     def stream(self):
@@ -2509,9 +2514,48 @@ class Receipts(unittest.TestCase):
                                     body_hash=stream_hash(b"data: [DONE]\n\n"))[0],
                          privacy.FAILED)
 
-    def test_other_bytes_nano_gpt_owns_up_to_are_signed_and_not_compared(self):
-        """Live (Dec 26 2026): nano-gpt changes every reply RedPill serves after it was
-        signed, and says so in a header. Each honest one read "check failed"."""
+    def priced(self, **server):
+        """A client, its server, and the reply as nano-gpt passes it on: signed with the
+        price RedPill charged, which came out of it on the way."""
+        client, server = self.client(**server)
+        server.usage = {"prompt_tokens": 19, "completion_tokens": 38}
+        came = server.stream()
+        server.signed_bytes = came.replace(b":38}", b':38,"cost":0.0001938}')
+        self.assertNotEqual(server.signed_bytes, came)
+        return client, server, came
+
+    def carried(self, data):
+        from assistant import tee_price
+        kept = tee_price.Carried()
+        kept.update(data)
+        return {"body_hash": "sha256:" + kept.hexdigest(), "carried": kept}
+
+    def test_a_reply_whose_price_nano_gpt_took_out_is_verified_with_it_put_back(self):
+        """Live (Dec 26 2026): all it changes in a reply RedPill serves. Each honest one
+        read "check failed"."""
+        client, server, came = self.priced()
+        for altered in (True, False):               # the hash is proof, whatever it says
+            state, detail = self.check(client, server, altered=altered,
+                                       receipt_id="rcpt-1", **self.carried(came))
+            self.assertEqual(state, privacy.VERIFIED, detail)
+            self.assertIn("once what RedPill charged for it ($0.0001938), which nano-gpt "
+                          "takes out, is put back; RedPill's receipt for it holds", detail)
+        # And a signature by another key is no better for it.
+        client, server, came = self.priced(signer=KEY + 1)
+        self.assertEqual(self.check(client, server, altered=True, **self.carried(came))[0],
+                         privacy.FAILED)
+
+    def test_one_changed_in_any_other_way_fails_whether_nano_gpt_owns_up_or_not(self):
+        client, server, came = self.priced()
+        other = came.replace(b"Hello", b"Hallo")
+        self.assertNotEqual(other, came)
+        state, detail = self.check(client, server, altered=True, **self.carried(other))
+        self.assertEqual(state, privacy.FAILED)
+        self.assertIn("more than the price it takes out was changed", detail)
+        self.assertEqual(self.check(client, server, **self.carried(other))[0],
+                         privacy.FAILED)
+
+    def test_where_the_price_cannot_be_told_an_owned_up_change_is_not_compared(self):
         client, server = self.client()
         other = stream_hash(b"data: [DONE]\n\n")
         state, detail = self.check(client, server, body_hash=other, altered=True,

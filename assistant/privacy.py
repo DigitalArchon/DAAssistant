@@ -42,7 +42,8 @@ parts that matter here:
   TEE request is streamed (llm.LLMClient._private_call). By late Dec 2026 nano-gpt changed
   every reply RedPill serves after the gateway had signed it, streams too, and said so in
   a header (says_altered), its exact mode (`X-NanoGPT-TEE-Response: exact`) asked for or
-  not: such a reply's text cannot be compared, and it is "signed", not "verified".
+  not. What it takes out is what RedPill charged, which is found and put back
+  (tee_price), and the reply compared then: "verified" if that makes it the one signed.
 
 What attestation proves is genuine, current Intel hardware (and NVIDIA GPUs, where their
 evidence is offered) holding a live key bound to this request's nonce. Not which software
@@ -80,7 +81,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 import requests
 
-from . import dcap, netguard, nras, safejson, services
+from . import dcap, netguard, nras, safejson, services, tee_price
 from .ethsig import keccak256, recover_personal
 
 NRAS_URL = "https://nras.attestation.nvidia.com/v3/attest/gpu"
@@ -201,7 +202,8 @@ RECEIPT_CLOCK_SKEW_SECONDS = 5 * 60
 REBUILT_STREAMS = frozenset({"TEE/gemma-4-31b-it"})
 # And how nano-gpt says of one reply that it changed it after the gateway signed it: live
 # (Dec 26 2026), every reply RedPill serves, streamed or not, asked for exactly or not,
-# where its documentation still has streams passed on unchanged.
+# where its documentation still has streams passed on unchanged. What it changed was the
+# price RedPill charged, taken out, and nothing else (tee_price).
 ALTERED_HEADER, ALTERED = "X-NanoGPT-TEE-Response", "sanitized"
 
 
@@ -1966,14 +1968,14 @@ class TeeClient:
             return None
 
     def check_reply(self, response_id, receipt_id=None, body_hash=None, route=None,
-                    sent_at=None, altered=False):
+                    sent_at=None, altered=False, carried=None):
         """(state, sentence): check()'s, nothing more looked up."""
         found = self.check(response_id, receipt_id=receipt_id, body_hash=body_hash,
-                           route=route, sent_at=sent_at, altered=altered)
+                           route=route, sent_at=sent_at, altered=altered, carried=carried)
         return found.state, found.detail
 
     def check(self, response_id, receipt_id=None, body_hash=None, route=None,
-              name_upstream=False, sent_at=None, altered=False):
+              name_upstream=False, sent_at=None, altered=False, carried=None):
         """Whether this reply was the attested enclave's, as it arrived: a ReplyCheck,
         VERIFIED, SIGNED, FAILED or UNCHECKED, with a sentence saying why.
 
@@ -1985,10 +1987,12 @@ class TeeClient:
             (`body_hash`, "sha256:...", hashed by llm.py as they were read) - but for a
             model whose stream nano-gpt rebuilds (REBUILT_STREAMS), and a stream that
             did not arrive whole (no `body_hash`), whose bytes are not compared. Where
-            they differ and nano-gpt says it changed the reply (`altered`,
-            says_altered), the record cannot speak for the text shown: SIGNED, not
-            FAILED. A difference it does not own up to fails, and bytes that match are
-            verified whatever it says;
+            they differ, the price nano-gpt takes out of a reply is looked for and put
+            back in the bytes themselves (`carried`, a tee_price.Carried): one that
+            makes them those signed proves that nothing else was changed, and the
+            reply is verified, whatever nano-gpt says of it. Where none does, it
+            fails. Only where not every price could be tried, and nano-gpt says it
+            changed the reply (`altered`, says_altered), can neither be said: SIGNED;
           - RedPill's receipt, signed (Ed25519) by a key of the keyset kept at
             attestation (_take_keyset), for the same two hashes, saying its upstream was
             verified, as nano-gpt requires (_receipt_holds);
@@ -2006,8 +2010,8 @@ class TeeClient:
         up: only a reply RedPill's gateway answered instead names one, and is checked
         against the gateway's keys, where those were attested.
 
-        VERIFIED: signed by the attested key, for these exact bytes, its receipt holding
-        where it was read. SIGNED: signed by it, the bytes not compared. FAILED: signed
+        VERIFIED: signed by the attested key, for these exact bytes, or these and the
+        price that was taken out of them, its receipt holding where it was read. SIGNED: signed by it, the bytes not compared. FAILED: signed
         by another key, or for other bytes, or a receipt that does not hold or was served
         at another time than this request. UNCHECKED:
         no record could be read, the gateway's keys changed since it was attested, or -
@@ -2054,12 +2058,19 @@ class TeeClient:
         request_hash, _colon, response_hash = text.partition(":")
         # However the model is written, as is_tee reads it.
         rebuilt = str(self.model).strip().lower() in {m.lower() for m in REBUILT_STREAMS}
-        compared = bool(body_hash) and not rebuilt
+        compared, price = bool(body_hash) and not rebuilt, None
         if compared and f"sha256:{response_hash.lower()}" != body_hash:
-            if not altered:
+            price = (tee_price.restored(carried, response_hash) if carried is not None
+                     else tee_price.UNTOLD)
+            if price == tee_price.MORE and altered:
+                return ReplyCheck(FAILED, (f"the attested key {key} signed a record of "
+                                           f"other bytes than the reply that came: "
+                                           f"nano-gpt says it changed it, and more than "
+                                           f"the price it takes out was changed"))
+            if price == tee_price.MORE or (price == tee_price.UNTOLD and not altered):
                 return ReplyCheck(FAILED, (f"the attested key {key} signed a record of "
                                            f"other bytes than the reply that came"))
-            compared = False
+            compared = price != tee_price.UNTOLD
         receipt = body.get("receipt")
         read = isinstance(receipt, dict) and self.keyset is not None
         if read:
@@ -2089,12 +2100,15 @@ class TeeClient:
                                           f"only that it passed through"))
         held = "; RedPill's receipt for it holds" if read else ""
         if compared:
+            put_back = (f" once what RedPill charged for it (${price}), which nano-gpt "
+                        f"takes out, is put back" if price else "")
             found = ReplyCheck(VERIFIED, (f"signed by the attested key {key}, for the exact "
-                                          f"bytes that came{held}"))
+                                          f"bytes that came{put_back}{held}"))
         else:
             why = ("nano-gpt rebuilds this model's stream" if rebuilt
                    else "the reply did not arrive whole" if not body_hash
-                   else "nano-gpt says it changed the reply after that was signed")
+                   else "nano-gpt says it changed the reply after that was signed, and "
+                        "whether only the price was taken out could not be told")
             found = ReplyCheck(SIGNED, (f"signed by the attested key {key}{held}; its text "
                                         f"was not compared with the record: {why}"))
         if not name_upstream:
@@ -2886,12 +2900,13 @@ class PrivacySession:
                      known is None or known.detail != attestation.detail)
 
     def check_reply(self, model, response_id, receipt_id=None, body_hash=None, route=None,
-                    name_upstream=False, sent_at=None, altered=False, request=None):
+                    name_upstream=False, sent_at=None, altered=False, carried=None,
+                    request=None):
         """Record and return what can be said about one reply. `receipt_id`, `body_hash`
         and `route` are what a TEE reply's stream said of itself: the receipt id and
         route nano-gpt's headers named, and the hash of every byte it carried
-        (TeeClient.check_reply), and `altered`, whether they say nano-gpt changed it
-        (says_altered); `sent_at`, when its request went (time.time()), which
+        (TeeClient.check_reply), `carried`, those bytes, and `altered`, whether the
+        headers say nano-gpt changed them (says_altered); `sent_at`, when its request went (time.time()), which
         its receipt must have been served after. `name_upstream`
         (config.tee_name_upstreams, read by the request at each reply): and who ran a
         TEE reply's model, by RedPill's record of its session (TeeClient.check), on the
@@ -2929,12 +2944,13 @@ class PrivacySession:
                     found = client.check(response_id, receipt_id=receipt_id,
                                          body_hash=body_hash, route=route,
                                          name_upstream=True, sent_at=sent_at,
-                                         altered=altered)
+                                         altered=altered, carried=carried)
                     state, detail, upstream = found.state, found.detail, found.upstream
                 else:
                     state, detail = client.check_reply(response_id, receipt_id=receipt_id,
                                                        body_hash=body_hash, route=route,
-                                                       sent_at=sent_at, altered=altered)
+                                                       sent_at=sent_at, altered=altered,
+                                                       carried=carried)
                 receipt = Receipt(model, TEE, state, detail, upstream=upstream)
         with self._lock:
             self._receipts.append((request, receipt))

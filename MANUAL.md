@@ -644,11 +644,14 @@ What you see:
   *TEE · verified* - the attested key signed the record of the exact text that arrived -
   or *End-to-end encrypted*. *TEE · signed, text not
   compared*, in amber, is a record the attested key signed whose text could not be
-  compared with the reply. By late December 2026 that is every reply of a model RedPill
-  serves (`TEE/glm-5.3` among them): nano-gpt changes the reply after the enclave's gateway
-  signed it, and says so with the reply. The signature then shows that the attested gateway
-  answered, not that the text you see is what it sent. A reply cut short has no whole to
-  compare either. (Up to 4.10.0 a reply nano-gpt had changed read *check failed*, and the
+  compared with the reply: nano-gpt rewrites one model's (`TEE/gemma-4-31b-it`), and a
+  reply cut short has no whole to compare. Since December 2026 nano-gpt also takes the
+  price RedPill charged out of the replies of every model RedPill serves (`TEE/glm-5.3`
+  among them), after they were signed. The app finds that price and puts it back: if the
+  reply is then exactly the one signed, nothing else in it was changed, and it reads
+  *verified*. The badge's tooltip says so, with the price. The price is worked out on your
+  computer, and nobody is asked for it. Where it cannot be found in time, the reply reads
+  *signed, text not compared*. (Up to 4.10.0 these replies read *check failed*, and the
   model was attested again before every message.) *TEE · check failed*, in red, is a
   record signed by another key or for other text, or a receipt that does not hold or
   that the gateway served at another time than this request; a
@@ -1740,6 +1743,7 @@ assistant/
   tinfoil_v3.py            runs Tinfoil's V3 verifier in a process of its own (SealedLore's copy)
   no_telemetry.py          known telemetry switched off and refused (the DA apps' copy)
   ethsig.py                Keccak-256 and secp256k1 recovery, for TEE signatures
+  tee_price.py             puts the price nano-gpt takes out of a TEE reply back, to compare it
   dcap.py                  Intel TDX quote verification: chain, revocation, TCB
   nras.py                  NVIDIA's GPU verdict, its signatures checked
   vendored.py              puts the Private Mode client ahead of system packages

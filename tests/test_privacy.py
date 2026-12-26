@@ -2348,6 +2348,23 @@ class Catalogue(unittest.TestCase):
         bare = models.normalise(made[1])
         self.assertIsNone(bare["prompt_price"])
 
+    def test_a_paused_model_is_not_offered_and_still_known(self):
+        """nano-gpt lists a paused TEE/ model with "available": false (Dec 2026). What
+        the list says of it is still wanted: for one set in Settings, and for its
+        private/ twin, which Tinfoil serves by another route and is not paused."""
+        entries = [{"id": "TEE/glm-5.3", "available": True}, {"id": "openai/gpt-6"},
+                   {"id": "TEE/gemma4-31b", "available": False, "status": "paused",
+                    "unavailable_reason": "tee_verification",
+                    "capabilities": {"vision": True}}]
+        entries += models.private_entries(["private/gemma4-31b"], entries)
+        listing = [models.normalise(e) for e in entries]
+        self.assertEqual([m["id"] for m in models.offering(listing)],
+                         ["TEE/glm-5.3", "openai/gpt-6", "private/gemma4-31b"])
+        self.assertEqual([m["id"] for m in models.search(listing, "gemma")],
+                         ["private/gemma4-31b"])
+        self.assertTrue(models.resolve(listing, "TEE/gemma4-31b")["vision"])
+        self.assertTrue(models.resolve(listing, "private/gemma4-31b")["vision"])
+
     def test_a_model_off_the_relays_list_is_known_to_be_retired(self):
         listed = ["private/glm-5-3", "private/gemma4-31b:thinking"]
         self.assertIs(models.offered("private/glm-5-3", listed), True)

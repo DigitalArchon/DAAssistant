@@ -399,9 +399,17 @@ given the image. Any other model is one menu away in the chat window.
 The list comes from the provider (NanoGPT's `/v1/models?detailed=true`, OpenRouter's
 `/api/v1/models`, an Ollama server's `/api/tags`) and is cached for six hours, one file
 per provider; the refresh button re-fetches it. It is fetched again in the background
-when Settings is saved, and a request whose provider has no list at all fetches it first:
+when Settings is saved, when **Browse…** opens on a NanoGPT list more than ten minutes
+old (the old list is shown meanwhile), and a request whose provider has no list at all fetches it first:
 how a request is shaped - a model's reasoning effort, an Ollama model's own temperature,
 whether it sees images - comes from it.
+
+**Paused models are not shown.** NanoGPT takes a model off for a while when its host is
+overloaded or cannot be verified, and says so in its list; some `TEE/` models go on and off
+within minutes. The browser leaves them out, and says under the list how many were, and
+whether the model set now is one of them. A paused model stays set and is used again once
+NanoGPT offers it; asked meanwhile, it answers with an error, and **Test connection** says
+it is paused.
 
 The default premium model is `anthropic/claude-sonnet-5.5`. A settings file still on the
 old default, `gpt-5-chat-latest`, which NanoGPT no longer lists, is moved to it.

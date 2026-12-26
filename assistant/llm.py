@@ -1328,9 +1328,13 @@ class LLMClient:
                                                   provider=source.id)
             except RuntimeError as e:
                 return False, f"{reply} — but {e}"
-            if catalogue.resolve(listed, model) is None:
+            found = catalogue.resolve(listed, model)
+            if found is None:
                 return False, (f"{reply} — but {source.name} does not list the {role} "
                                f"model, {model}")
+            if found.get("paused"):
+                return False, (f"{reply} — but {source.name} has paused the {role} "
+                               f"model, {model}, for now")
             notes.append(f"{source.name} has {model}")
         if not notes:
             return True, reply

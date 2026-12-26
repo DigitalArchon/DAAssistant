@@ -39,8 +39,9 @@ CACHE_FILE = os.path.join(CACHE_DIR, "models.json")
 CACHE_TTL = 6 * 3600
 # Bumped when what is cached changes shape or scope: 2 added the private/ models, which
 # an older cache would otherwise hide for up to CACHE_TTL; 3 the reasoning efforts; 4
-# whether a model thinks unless told not to; 5 an Ollama model's own sampling.
-CACHE_VERSION = 5
+# whether a model thinks unless told not to; 5 an Ollama model's own sampling; 6 whether
+# its provider has paused it.
+CACHE_VERSION = 6
 # Each of an Ollama server's models is asked after (/api/show), for its own sampling and,
 # before Ollama 0.12 or so put them in /api/tags, its capabilities. Not for a library of
 # hundreds.
@@ -102,6 +103,11 @@ def normalise(entry):
         "currency": pricing.get("currency") or "USD",
         "aliases": list(entry.get("aliases") or []),
         "subscription": bool((entry.get("subscription") or {}).get("included")),
+        # Listed, and answered by nobody for now: nano-gpt pauses TEE/ models while their
+        # enclaves' measurements wait to be verified ("available": false; most entries
+        # leave it out). Not offered (offering), but kept in the list: what it says of a
+        # model still holds for one set in Settings, and for its private/ twin.
+        "paused": entry.get("available") is False,
     }
 
 
@@ -304,6 +310,8 @@ def private_entries(private_ids, entries):
         entry = copy.deepcopy(source) if source is not None else {}
         entry["id"] = model_id
         entry["aliases"] = []
+        # Paused is the TEE/ route, not the twin, which Tinfoil serves by another.
+        entry.pop("available", None)
         name = entry.get("name") or model_id.split("/", 1)[-1]
         entry["name"] = f"{name} (end-to-end encrypted)"
         entry["description"] = privacy.E2EE_NOTE + (
@@ -410,6 +418,14 @@ def load_cache(max_age=CACHE_TTL, url=None, provider=providers.NANOGPT):
     if payload.get("version") != CACHE_VERSION:
         return None
     return payload.get("models") or None
+
+
+def cache_age(provider=providers.NANOGPT):
+    """How many seconds ago `provider`'s cached list was fetched; None without one."""
+    try:
+        return max(0, time.time() - os.stat(cache_file(provider)).st_mtime)
+    except OSError:
+        return None
 
 
 def _without_password_kept(path, payload, stat):
@@ -581,9 +597,14 @@ def fetch(config, force=False, timeout=60, provider=None):
                        f"{netguard.shown(url)}: {last_error}")
 
 
+def offering(models):
+    """`models` without those their provider has paused, which answer nobody for now."""
+    return [m for m in models if not m.get("paused")]
+
+
 def search(models, query, vision_only=False, free_only=False, private_only=False):
-    """Filter by capability, then by all whitespace-separated terms."""
-    results = models
+    """Those offered, filtered by capability, then by all whitespace-separated terms."""
+    results = offering(models)
     if private_only:
         results = [m for m in results if privacy.kind_of(m["id"])]
     if vision_only:

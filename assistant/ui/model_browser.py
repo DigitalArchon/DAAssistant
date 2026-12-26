@@ -18,6 +18,9 @@ COL_ID, COL_PRICE, COL_CONTEXT, COL_CAPS, COL_HAYSTACK, COL_DESC, COL_PRIVACY = 
 # The providers whose models Privacy Mode can use: NanoGPT's TEE/ and private/ ones,
 # Tinfoil's, and Chutes' -TEE ones (named "Tinfoil::..." and "Chutes::..." there).
 PRIVATE_PROVIDERS = (providers.NANOGPT, providers.TINFOIL, providers.CHUTES)
+# nano-gpt pauses TEE/ models and takes them up again within minutes, and its cached list
+# is good for hours: one older than this is shown at once, and fetched again behind it.
+PAUSES_KNOWN_SECONDS = 10 * 60
 
 
 class ModelBrowser(Gtk.Dialog):
@@ -41,7 +44,8 @@ class ModelBrowser(Gtk.Dialog):
                          or (private_only and provider not in PRIVATE_PROVIDERS)
                          else provider)
         self.selected_id = None
-        self.models = []
+        self.models = []                # those offered: not the paused ones
+        self._paused = []
         self._current = privacy.reference(current)[1] if private_only else current
         self._sdk_asked = False         # sealed.check() has been asked, by this browser
         self._closed = False
@@ -160,7 +164,7 @@ class ModelBrowser(Gtk.Dialog):
 
     def _on_provider_changed(self, combo):
         self.provider = combo.get_active_id() or providers.NANOGPT
-        self.models = []
+        self.models, self._paused = [], []
         self.store.clear()
         self._load()
 
@@ -178,8 +182,17 @@ class ModelBrowser(Gtk.Dialog):
                 models, cached = catalogue.fetch(self.config, force=force, provider=source)
             except Exception as e:
                 GLib.idle_add(self._on_load_failed, str(e), source)
-            else:
-                GLib.idle_add(self._on_loaded, models, cached, source)
+                return
+            GLib.idle_add(self._on_loaded, models, cached, source)
+            if cached and source == providers.NANOGPT and \
+                    (catalogue.cache_age(source) or 0) > PAUSES_KNOWN_SECONDS:
+                try:
+                    models, _cached = catalogue.fetch(self.config, force=True,
+                                                      provider=source)
+                except Exception as e:      # the list shown stands
+                    print(f"[models] list not refreshed: {e}")
+                else:
+                    GLib.idle_add(self._on_refreshed, models, source)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -193,9 +206,57 @@ class ModelBrowser(Gtk.Dialog):
     def _on_loaded(self, models, cached, source=None):
         if self._closed or (source is not None and source != self.provider):
             return False
-        self.models = models
+        self._fill(models)
+        self.search.set_sensitive(True)
+        self.search.grab_focus()
+        # A plain OpenAI-shaped list says nothing about images. Filtering on what it
+        # does not say would hide every model it has, the right one among them.
+        unsaid = (self.vision_check.get_active()
+                  and not any(m["vision"] for m in self.models))
+        if unsaid:
+            self.vision_check.set_active(False)
+        self._refilter()
+        age = "cached" if cached else "fetched"
+        count = len(self.models)
+        self.status.set_text(
+            f"{count} {'model' if count == 1 else 'models'} ({age}). "
+            f"Double-click a row to choose it."
+            + (f" {providers.KINDS[self.provider].name} does not say which of its "
+               f"models accept images, so all are listed." if unsaid else "")
+            + self._paused_note())
+        self._select_current()
+        return False
+
+    def _on_refreshed(self, models, source):
+        """The list again, newer, behind the one being looked through: what is searched
+        for, the row selected and the keyboard stay where they are."""
+        if self._closed or source != self.provider:
+            return False
+        selected = self._current_id()
+        self._fill(models)
+        self._refilter()
+        if selected is not None:
+            self._select(selected)
+        else:
+            self._select_current()
+        return False
+
+    def _paused_note(self):
+        """The paused models, which are not listed, and whether the one set is among
+        them; "" when there are none."""
+        if not self._paused:
+            return ""
+        count = len(self._paused)
+        ours = catalogue.resolve(self._paused, self._current)
+        return (f" {count} paused by {providers.KINDS[self.provider].name} "
+                f"{'is' if count == 1 else 'are'} not shown"
+                + (f", {ours['id']}, the model set now, among them" if ours else "") + ".")
+
+    def _fill(self, models):
+        self.models = catalogue.offering(models)
+        self._paused = [m for m in models if m.get("paused")]
         self.store.clear()
-        for model in models:
+        for model in self.models:
             caps = []
             if model["vision"]:
                 caps.append("vision")
@@ -216,29 +277,14 @@ class ModelBrowser(Gtk.Dialog):
                 self._privacy(model["id"]).label()[0],
             ])
 
-        self.search.set_sensitive(True)
-        self.search.grab_focus()
-        # A plain OpenAI-shaped list says nothing about images. Filtering on what it
-        # does not say would hide every model it has, the right one among them.
-        unsaid = self.vision_check.get_active() and not any(m["vision"] for m in models)
-        if unsaid:
-            self.vision_check.set_active(False)
-        self._refilter()
-        age = "cached" if cached else "fetched"
-        self.status.set_text(
-            f"{len(models)} {'model' if len(models) == 1 else 'models'} ({age}). "
-            f"Double-click a row to choose it."
-            + (f" {providers.KINDS[self.provider].name} does not say which of its "
-               f"models accept images, so all are listed." if unsaid else ""))
-        self._select_current()
-        return False
-
     def _select_current(self):
         """Highlight the model already configured, if it is still offered."""
         if not self._current:
             return
         resolved = catalogue.resolve(self.models, self._current)
-        target = resolved["id"] if resolved else self._current
+        self._select(resolved["id"] if resolved else self._current)
+
+    def _select(self, target):
         for row in self.filtered:
             if row[COL_ID] == target:
                 self.tree.get_selection().select_iter(row.iter)
@@ -295,7 +341,7 @@ class ModelBrowser(Gtk.Dialog):
             shown = len(self.filtered)
             total = len(self.models)
             self.status.set_text(f"{shown} of {total} {'model' if total == 1 else 'models'} "
-                                 f"shown")
+                                 f"shown." + self._paused_note())
         self._on_selection_changed(self.tree.get_selection())
 
     # ---- selection --------------------------------------------------------

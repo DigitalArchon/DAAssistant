@@ -14,6 +14,8 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -683,6 +685,15 @@ class TheConnectionTest(Case):
         self.assertFalse(ok)
         self.assertIn("does not list the vision model, llava", message)
 
+    def test_a_model_its_provider_has_paused_fails_it(self):
+        self.config.vision_model = "llava"
+        client = self.client(answer("ok"))
+        listed = [models.normalise({"id": "llava", "available": False})]
+        with mock.patch.object(models, "fetch", return_value=(listed, False)):
+            ok, message = client.test_connection()
+        self.assertFalse(ok)
+        self.assertIn("has paused the vision model, llava, for now", message)
+
     def test_a_server_that_is_not_there_fails_it(self):
         client = self.client(answer("ok"))
         with mock.patch.object(models, "_get", side_effect=models.requests.exceptions
@@ -757,6 +768,14 @@ class InTheWindows(Case):
         self.assertEqual(dialog.entries["text_model"].get_text(), "llava:13b")
         self.assertEqual(dialog.provider_combos["text_model"][0].get_active_id(), "ollama")
 
+    def run_until(self, done, seconds=10):
+        from gi.repository import GLib
+        until = time.monotonic() + seconds
+        while not done():
+            self.assertLess(time.monotonic(), until, "it never came")
+            GLib.MainContext.default().iteration(False)
+            time.sleep(0.002)
+
     def browser(self, **kwargs):
         from assistant.ui.model_browser import ModelBrowser
         with mock.patch.object(ModelBrowser, "_load", lambda *a, **kw: None):  # no network
@@ -780,6 +799,56 @@ class InTheWindows(Case):
                            False, "ollama")
         self.assertTrue(browser.vision_check.get_active())
         self.assertEqual([row[0] for row in browser.filtered], ["glm-ocr:latest"])
+
+    LISTING = [{"id": "TEE/a"}, {"id": "TEE/b", "available": False, "aliases": ["b"]},
+               {"id": "TEE/c", "available": False}]
+
+    def test_a_paused_model_is_not_listed_and_is_said_to_be_paused(self):
+        listed = [models.normalise(e) for e in self.LISTING]
+        browser = self.browser(current="TEE/b")
+        browser._on_loaded(listed, False, "nanogpt")
+        self.assertEqual([row[0] for row in browser.filtered], ["TEE/a"])
+        self.assertIn("1 model (fetched)", browser.status.get_text())
+        self.assertIn("2 paused by NanoGPT are not shown, TEE/b, the model set now, among "
+                      "them.", browser.status.get_text())
+        browser.search.set_text("zzz")
+        browser._refilter()
+        self.assertIn("0 of 1 model shown. 2 paused by", browser.status.get_text())
+        browser._on_loaded(listed[:1], False, "nanogpt")
+        self.assertNotIn("paused", browser.status.get_text())
+
+    def test_an_older_list_is_shown_at_once_and_fetched_again_behind_it(self):
+        """Paused and taken up again within minutes, where a cached list is good for
+        hours. What is searched for and selected stays."""
+        from assistant.ui import model_browser
+        old = [models.normalise(e) for e in self.LISTING]
+        new = [models.normalise(dict(e, available=e["id"] != "TEE/c"))
+               for e in self.LISTING]
+        for age, fetches in ((model_browser.PAUSES_KNOWN_SECONDS + 1, [False, True]),
+                             (model_browser.PAUSES_KNOWN_SECONDS - 1, [False]),
+                             (None, [False])):
+            asked, done, go = [], threading.Event(), threading.Event()
+
+            def fetch(_config, force=False, provider=None):
+                asked.append(force)
+                if force:
+                    go.wait(10)
+                    return new, False
+                return old, True
+
+            with mock.patch.object(models, "fetch", fetch), \
+                    mock.patch.object(models, "cache_age", lambda _provider: age):
+                browser = model_browser.ModelBrowser(None, self.config)
+                self.addCleanup(browser.destroy)
+                self.run_until(lambda: len(browser.store) == 1)
+                browser._select("TEE/a")
+                browser.search.set_text("tee")
+                go.set()
+                if len(fetches) == 2:
+                    self.run_until(lambda: len(browser.store) == 2)
+                self.assertEqual(asked, fetches)
+                self.assertEqual(browser._current_id(), "TEE/a")
+                self.assertEqual(browser.search.get_text(), "tee")
 
     def test_a_list_that_arrives_for_a_provider_since_left_is_dropped(self):
         browser = self.browser(provider="ollama")

@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402,F401  (the suite's own cache, before the app is imported)
 
-from assistant.config import Config
+from assistant.config import DEFAULTS, RETIRED_DEFAULTS, Config
 from assistant.keychain import KeychainError, MemoryKeychain, SystemKeychain
 
 
@@ -577,15 +577,36 @@ class RetiredDefaults(unittest.TestCase):
             json.dump(values, f)
         return Config(self.path)
 
-    def test_the_premium_default_is_sonnet(self):
-        self.assertEqual(Config(self.path).premium_text_model, "anthropic/claude-sonnet-5.5")
+    def test_no_default_is_a_retired_one(self):
+        for (setting, _provider), retired in RETIRED_DEFAULTS.items():
+            with self.subTest(setting):
+                self.assertNotIn(DEFAULTS[setting], retired)
+
+    def test_a_file_on_the_text_model_that_is_gone_moves_to_todays_default(self):
+        """NanoGPT answers every request for it with HTTP 410 (Dec 2026)."""
+        gone = "deepseek-ai/DeepSeek-V3.1-Terminus"
+        config = self.load({"text_model": gone, "text_provider": "nanogpt"})
+        self.assertEqual(config.text_model, DEFAULTS["text_model"])
+        with open(self.path) as f:
+            self.assertEqual(json.load(f)["text_model"], DEFAULTS["text_model"])
+        elsewhere = self.load({"text_model": gone, "text_provider": "openrouter"})
+        self.assertEqual(elsewhere.text_model, gone)
+
+    def test_a_default_that_still_answers_is_left_as_it_is(self):
+        """What a file holds may have been chosen: only a model that is gone is moved off."""
+        held = {"premium_text_model": "anthropic/claude-sonnet-5.5",
+                "vision_model": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+                "private_text_model": "private/deepseek-v4-1-flash",
+                "private_premium_model": "private/glm-5-3"}
+        config = self.load({**held, "text_provider": "nanogpt"})
+        self.assertEqual({key: getattr(config, key) for key in held}, held)
 
     def test_a_file_holding_the_old_default_moves_to_the_new_one(self):
         config = self.load({"premium_text_model": "gpt-5-chat-latest",
                             "premium_text_provider": "nanogpt", "text_provider": "nanogpt"})
-        self.assertEqual(config.premium_text_model, "anthropic/claude-sonnet-5.5")
+        self.assertEqual(config.premium_text_model, DEFAULTS["premium_text_model"])
         with open(self.path) as f:
-            self.assertEqual(json.load(f)["premium_text_model"], "anthropic/claude-sonnet-5.5")
+            self.assertEqual(json.load(f)["premium_text_model"], DEFAULTS["premium_text_model"])
 
     def test_a_model_of_that_name_elsewhere_is_left_alone(self):
         config = self.load({"premium_text_model": "gpt-5-chat-latest",
@@ -597,11 +618,11 @@ class RetiredDefaults(unittest.TestCase):
         config = self.load({"private_vision_model": "TEE/qwen3.6-27b",
                             "private_text_model": "TEE/glm-5.3-flash",
                             "text_provider": "nanogpt"})
-        self.assertEqual(config.private_vision_model, "private/deepseek-v4-1-flash")
+        self.assertEqual(config.private_vision_model, DEFAULTS["private_vision_model"])
         self.assertEqual(config.private_text_model, "TEE/glm-5.3-flash")
         with open(self.path) as f:
             self.assertEqual(json.load(f)["private_vision_model"],
-                             "private/deepseek-v4-1-flash")
+                             DEFAULTS["private_vision_model"])
 
     def test_a_private_vision_model_of_ones_own_is_left_alone(self):
         config = self.load({"private_vision_model": "TEE/kimi-k3", "text_provider": "nanogpt"})

@@ -411,8 +411,10 @@ whether the model set now is one of them. A paused model stays set and is used a
 NanoGPT offers it; asked meanwhile, it answers with an error, and **Test connection** says
 it is paused.
 
-The default premium model is `anthropic/claude-sonnet-5.5`. A settings file still on the
-old default, `gpt-5-chat-latest`, which NanoGPT no longer lists, is moved to it.
+The defaults are `moonshotai/kimi-k3.2-flash` for text and for images, and
+`anthropic/claude-sonnet-5.6` as the premium model. A settings file still on an old default
+that NanoGPT no longer offers (`deepseek-ai/DeepSeek-V3.1-Terminus`, `gpt-5-chat-latest`)
+is moved to today's; any other model in it is kept.
 
 ## Reasoning effort
 
@@ -562,9 +564,11 @@ first step's and its answering model's, then any chosen along the way.
   ciphertext: it sees your account, the model, timing, sizes and cost, never the text.
   It costs 5% more than the `TEE/` twin.
 
-The defaults are end-to-end encrypted: `private/deepseek-v4-1-flash` answers and reads
-images, and `private/glm-5-3` answers when **Use premium text model** is ticked. They need
-Tinfoil's client, which the AppImage carries (see below). Up to 4.0.0 the defaults were
+The defaults are end-to-end encrypted: `private/gemma4-31b` answers and reads images, and
+`private/kimi-k3-1-pro` answers when **Use premium text model** is ticked. They need
+Tinfoil's client, which the AppImage carries (see below). Up to 4.10.0 they were
+`private/deepseek-v4-1-flash` and `private/glm-5-3`, which still work: a settings file that
+names them keeps them. Up to 4.0.0 the defaults were
 `TEE/glm-5.3-flash`, `TEE/glm-5.3` and `TEE/qwen3.8-27b`, which attest only as RedPill's
 gateway (above); GLM 5.3 Flash and Qwen have no `private/` version. A settings file that
 names them keeps them, amber banner and all, and with **Strict** on they are refused:

@@ -45,13 +45,15 @@ DEFAULTS = {
     "premium_text_provider": providers.NANOGPT,
     "vision_provider": providers.NANOGPT,
     "default_language": "English",
-    "text_model": "deepseek-ai/DeepSeek-V3.1-Terminus",
-    "premium_text_model": "anthropic/claude-sonnet-5.5",
+    # Chosen on Dec 26 2026 from those NanoGPT offered, asked live: short questions with
+    # one right answer, translations, and pictures of small and faint text to transcribe.
+    "text_model": "moonshotai/kimi-k3.2-flash",
+    "premium_text_model": "anthropic/claude-sonnet-5.6",
     # Reads images: OCR, stage one of Translate image selection, and - when the text
     # model answering a question about an image cannot see images - the transcription
     # and description it answers from; for one that can, only the text a web search on
     # the question needs. A cheap, literal reader.
-    "vision_model": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    "vision_model": "moonshotai/kimi-k3.2-flash",
     "use_premium": False,
     # Privacy Mode: every operation, and every follow-up, goes only to these models,
     # each attested before anything is sent to it (see assistant/privacy.py). TEE/ models
@@ -63,15 +65,16 @@ DEFAULTS = {
     # RedPill's gateway, which does not show that the model's own host is an enclave,
     # so Strict refuses them (privacy.GATEWAY_SHORTFALL). Before, TEE/glm-5.3-flash,
     # TEE/glm-5.3 and TEE/qwen3.8-27b. Tinfoil's client, which these need, is in the
-    # AppImage; from source, tools/install-private-mode.sh. GLM 5.3 Flash has no
-    # private twin any more (retired Oct 2026): DeepSeek V4.1 Flash, fast, cheap and
-    # able to see, answers and reads images in its place.
+    # AppImage; from source, tools/install-private-mode.sh. Gemma 4 31B answers and
+    # reads images, for less than DeepSeek V4.1 Flash, the default up to 4.10.0,
+    # and with more of the questions above right; Kimi K3.1 Pro, which reads images too,
+    # is the premium one, GLM 5.3 before it.
     "privacy_mode": False,
-    "private_text_model": "private/deepseek-v4-1-flash",
+    "private_text_model": "private/gemma4-31b",
     # Answers instead of private_text_model when the premium option is on, as
     # premium_text_model does outside Privacy Mode.
-    "private_premium_model": "private/glm-5-3",
-    "private_vision_model": "private/deepseek-v4-1-flash",
+    "private_premium_model": "private/kimi-k3-1-pro",
+    "private_vision_model": "private/gemma4-31b",
     # Refuse an enclave that proved less than it could - no GPU evidence, an Intel TCB
     # that is not UpToDate, Intel's or NVIDIA's services out of reach, an older release
     # - rather than sending with an amber banner; and after a reply left unsigned or not
@@ -253,8 +256,10 @@ ADDRESS_SAID = {"proxy": "The proxy's user name and password",
 # default. Keyed by the setting and the setting naming its provider, which must be the
 # default provider for the move; None for a private model, which is always NanoGPT's.
 # NanoGPT's list had no gpt-5-chat-latest by Oct 2026, under any alias; TEE/qwen3.6-27b
-# was refused from Nov 2026 (see private_vision_model).
-RETIRED_DEFAULTS = {("premium_text_model", "premium_text_provider"): {"gpt-5-chat-latest"},
+# was refused from Nov 2026 (see private_vision_model). DeepSeek V3.1 Terminus was off the
+# list by Dec 2026, and every request for it answered with HTTP 410.
+RETIRED_DEFAULTS = {("text_model", "text_provider"): {"deepseek-ai/DeepSeek-V3.1-Terminus"},
+                    ("premium_text_model", "premium_text_provider"): {"gpt-5-chat-latest"},
                     ("private_vision_model", None): {"TEE/qwen3.6-27b"}}
 
 

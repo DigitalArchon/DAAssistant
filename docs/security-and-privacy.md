@@ -415,7 +415,7 @@ keeps of it, signed by the attested key, and the app hashes every byte of the re
 it arrives:
 
 - *TEE · verified*: the attested key signed the record of the exact text that arrived,
-  and RedPill's receipt for it, where it came, holds. By late December 2026 nano-gpt takes
+  and RedPill's receipt for it holds. By late December 2026 nano-gpt takes
   one field out of every reply of a model RedPill serves, after it was signed: the price
   RedPill charged. The app looks for that price, on your computer and asking nobody, and
   puts it back in the bytes that came. A price that gives them the signed hash proves that
@@ -436,9 +436,11 @@ it arrives:
   could not be made - or the text could not be told from another: nano-gpt said it changed
   the reply and the price could not be found in the three seconds given to it, or the reply
   was cut short and has no whole to compare. (Up to 4.11.0 those two read *signed, text not
-  compared*, so that a changed reply could have been made to read so.) For a model attested through RedPill's gateway alone, a reply also
-  reads this unless its receipt holds, since only the receipt says the model's own
-  enclave answered.
+  compared*, so that a changed reply could have been made to read so.) A reply also reads
+  this when its record comes with no receipt, or one the attested keys cannot be held to:
+  only the receipt says when the reply was served, and that the model's own enclave
+  answered. (Up to 4.11.0 only for a model attested through RedPill's gateway alone, so
+  that for others an earlier reply handed back without its receipt read *verified*.)
 
 Each badge's tooltip says what the check showed and what is someone's word. A reply's
 check is its own request's: a request stopped while its reply was being checked never

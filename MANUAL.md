@@ -512,14 +512,15 @@ first step's and its answering model's, then any chosen along the way.
   nano-gpt keeps of it, signed by the attested key (Chutes signs none: see below). The
   record holds the hash of the reply as the enclave's gateway sent it, and the app
   hashes every byte of the reply as it arrives: the two must match, so the answer you
-  read is the one the attested key signed for. Where the gateway's own signed
-  receipt for the reply comes with the record (RedPill's, Nov 2026), it is checked too:
+  read is the one the attested key signed for. The gateway's own signed
+  receipt for the reply (RedPill's, Nov 2026) comes with the record, and is checked too:
   signed by a key the attestation published, for the same reply, saying the model it
   came from was verified, and served after the request was sent (five minutes' leeway
   either way for the two clocks), so that an earlier exchange handed back whole, its
-  record and receipt with it, fails. (Up to 4.2.0 only the record's signer was checked,
+  record and receipt with it, fails. A record that comes with no receipt says neither, so
+  its reply reads *reply not verified*. (Up to 4.2.0 only the record's signer was checked,
   which said nothing of the text shown; up to 4.4.0 a receipt was not held to the
-  request's time.) The enclave is attested again before the next message
+  request's time; up to 4.11.0 a record with no receipt could still read *verified*.) The enclave is attested again before the next message
   once its attestation is 15 minutes old - time the computer spent asleep counts - and
   after an answer whose check failed, Strict or not (up to 4.4.0, only with Strict), and
   the banner follows it. An attestation is given three minutes in all, and evidence the
@@ -660,7 +661,7 @@ What you see:
   record signed by another key or for other text, or a receipt that does not hold or
   that the gateway served at another time than this request; a
   reply no record could be read for, or one Chutes answered, which signs none, reads
-  *TEE · reply not verified*, in amber. (Up to 4.2.0 an answer read *signed by attested
+  *TEE · reply not verified*, in amber, as does one whose record came with no receipt. (Up to 4.2.0 an answer read *signed by attested
   enclave* whatever its text.) Each badge's tooltip says what its check showed and
   what is someone's word: for a model RedPill serves, the key that signed is the
   gateway's, and the machine that ran the model is the gateway's word, in its receipt;
@@ -756,10 +757,9 @@ nano-gpt's list (Nov 10 2026):
   checked against them with their receipts - and the banner says *RedPill's gateway, not
   the model's host, no GPU evidence*: their own enclaves are then the gateway's word in
   each receipt. So is a model whose own report timed out (a 504), and timed out again
-  when asked once more. A reply of either is *verified* only with a receipt that holds
-  under the gateway's keys; one without reads *reply not verified*, saying the receipt
-  was missing (up to 4.3.1 the gateway's signature alone made it *verified*, but that
-  signature says only that the reply passed through the gateway). One whose own report
+  when asked once more. A reply of either, as of any other, is *verified* only with a
+  receipt that holds under the gateway's keys; one without reads *reply not verified*,
+  saying the receipt was missing. One whose own report
   could not be had for any other reason - nano-gpt's rate limit, an outage - is refused
   as before, whatever the gateway says: a model Chutes serves first would otherwise go to
   instances nobody attested.

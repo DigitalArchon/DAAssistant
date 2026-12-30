@@ -83,7 +83,8 @@ class ATeeModelsAttestation(Sessions):
         # And its replies are checked against the keys that attestation bound.
         import hashlib
         came = "sha256:" + hashlib.sha256(server.stream()).hexdigest()
-        self.assertEqual(second.check_reply(TEXT, "chatcmpl-1", body_hash=came).state,
+        self.assertEqual(second.check_reply(TEXT, "chatcmpl-1", body_hash=came,
+                                            sent_at=time.time()).state,
                          privacy.VERIFIED)
 
     def test_a_reply_whose_price_was_taken_out_has_no_model_attested_again(self):

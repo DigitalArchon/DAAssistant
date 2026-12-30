@@ -91,7 +91,11 @@ class ATeeModelsAttestation(Sessions):
         """Live (Dec 26 2026), every reply of TEE/glm-5.3 is one: each read "failed", and
         the model was attested again before every message, in every window. One changed in
         any other way still has it attested again."""
+        from assistant import tee_price
         from assistant.llm import LLMClient
+        patient = mock.patch.object(tee_price, "SEARCH_SECONDS", 60)
+        patient.start()                 # every price is tried, however slow the machine
+        self.addCleanup(patient.stop)
         server = FakeNanoGpt(receipts=True, tied="e2ee")
         server.usage = {"prompt_tokens": 19, "completion_tokens": 38}
         priced = server.stream().replace(b":38}", b':38,"cost":0.0001938}')

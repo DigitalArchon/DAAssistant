@@ -571,8 +571,9 @@ first step's and its answering model's, then any chosen along the way.
 The defaults are end-to-end encrypted: `private/gemma4-31b` answers and reads images, and
 `private/kimi-k3-1-pro` answers when **Use premium text model** is ticked. They need
 Tinfoil's client, which the AppImage carries (see below). Up to 4.10.0 they were
-`private/deepseek-v4-1-flash` and `private/glm-5-3`, which still work: a settings file that
-names them keeps them. Up to 4.0.0 the defaults were
+`private/deepseek-v4-1-flash` and `private/glm-5-3`: a settings file that names them keeps
+them. The second still works; the first was replaced in December 2026 by
+`private/deepseek-v4-1-flash-1214`, to be chosen in its place. Up to 4.0.0 the defaults were
 `TEE/glm-5.3-flash`, `TEE/glm-5.3` and `TEE/qwen3.8-27b`, which attest only as RedPill's
 gateway (above); GLM 5.3 Flash and Qwen have no `private/` version. A settings file that
 names them keeps them, amber banner and all, and with **Strict** on they are refused:

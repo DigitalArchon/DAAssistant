@@ -579,7 +579,7 @@ class TeeAttestation(unittest.TestCase):
         came = stream_hash(server.stream())
         self.assertEqual(client.check_reply("chatcmpl-1", body_hash=came)[0],
                          privacy.VERIFIED)
-        self.assertEqual(client.check_reply("chatcmpl-1")[0], privacy.SIGNED,
+        self.assertEqual(client.check_reply("chatcmpl-1")[0], privacy.UNCHECKED,
                          "no bytes to compare")
         state, detail = client.check_reply("chatcmpl-1",
                                            body_hash=stream_hash(b"data: [DONE]\n\n"))
@@ -1954,12 +1954,15 @@ class StrictAttestation(TempConfig):
         server = GpusTied(tied="statement")
         session = self.session(server)
         session.ensure(TEXT)
-        self.assertEqual(session.check_reply(TEXT, "chatcmpl-1").state, privacy.SIGNED)
+        rebuilt = mock.patch.object(privacy, "REBUILT_STREAMS", {TEXT})
+        with rebuilt:
+            self.assertEqual(session.check_reply(TEXT, "chatcmpl-1").state, privacy.SIGNED)
         session.ensure(TEXT)
         self.assertEqual(self.attestations_asked(server), 2)
         relaxed = self.session(server, strict=False)
         relaxed.ensure(TEXT)
-        relaxed.check_reply(TEXT, "chatcmpl-1")
+        with rebuilt:
+            relaxed.check_reply(TEXT, "chatcmpl-1")
         relaxed.ensure(TEXT)
         self.assertEqual(self.attestations_asked(server), 3)
 
@@ -1998,7 +2001,8 @@ class StrictAttestation(TempConfig):
         server.signer = KEY
         relaxed = self.session(server, strict=False)
         relaxed.ensure(TEXT)
-        signed = relaxed.check_reply(TEXT, "chatcmpl-1")
+        with mock.patch.object(privacy, "REBUILT_STREAMS", {TEXT}):
+            signed = relaxed.check_reply(TEXT, "chatcmpl-1")
         self.assertEqual(signed.state, privacy.SIGNED)
         self.assertFalse(signed.doubted)
         self.assertNotIn("attested again", privacy.receipt_badge(signed)[2])
@@ -2248,14 +2252,15 @@ class PrivateRequests(TempConfig):
         self.assertEqual(receipt.state, privacy.FAILED)
         self.assertEqual(privacy.receipt_badge(receipt)[1], "bad")
 
-    def test_a_stream_that_did_not_arrive_whole_is_signed_not_verified(self):
+    def test_a_stream_that_did_not_arrive_whole_is_not_verified(self):
+        """It read "signed, text not compared": ended early, any text could have."""
         server = FakeNanoGpt(cut=True)
         session = session_for(server)
         self.client(server).stream(TEXT, [{"role": "user", "content": "hi"}],
                                    privacy=session)
         receipt = session.pop_receipt()
-        self.assertEqual(receipt.state, privacy.SIGNED)
-        self.assertIn("the reply did not arrive whole", receipt.detail)
+        self.assertEqual(receipt.state, privacy.UNCHECKED)
+        self.assertIn("it did not arrive whole", receipt.detail)
 
     def test_a_tee_request_goes_where_the_session_attested(self):
         """An open private conversation attested at nano-gpt.com, and posted to wherever
@@ -2439,8 +2444,8 @@ class Badges(unittest.TestCase):
         unchecked = tip(privacy.UNCHECKED, "this model's provider signs no replies")
         self.assertTrue(unchecked.startswith("Not verified: this model's provider signs no "
                                              "replies."))
-        self.assertIn("Nothing this app could check shows which machine answered it: "
-                      "nano-gpt routes each request, and a model may be served elsewhere "
+        self.assertIn("Nothing this app could check shows that the attested enclave wrote "
+                      "this text: nano-gpt routes each request, and a model may be served elsewhere "
                       "when its provider is busy.", unchecked)
         self.assertIn("in the clear", unchecked)
         self.assertNotIn("Strict", unchecked)
@@ -2555,14 +2560,26 @@ class Receipts(unittest.TestCase):
         self.assertEqual(self.check(client, server, **self.carried(other))[0],
                          privacy.FAILED)
 
-    def test_where_the_price_cannot_be_told_an_owned_up_change_is_not_compared(self):
+    def test_where_the_price_cannot_be_told_an_owned_up_change_is_not_verified(self):
+        """It read "signed, text not compared": nano-gpt could have had any change read so,
+        by owning up to one and making the prices take too long (SealedLore 3f3fcd0c)."""
         client, server = self.client()
         other = stream_hash(b"data: [DONE]\n\n")
         state, detail = self.check(client, server, body_hash=other, altered=True,
                                    receipt_id="rcpt-1")
-        self.assertEqual(state, privacy.SIGNED, detail)
-        self.assertIn("RedPill's receipt for it holds", detail)
-        self.assertIn("nano-gpt says it changed the reply after that was signed", detail)
+        self.assertEqual(state, privacy.UNCHECKED, detail)
+        self.assertIn("nano-gpt says it changed it after it was signed", detail)
+        # Nor is one changed and then ended early, which has no whole to compare.
+        state, detail = self.check(client, server, body_hash=None, altered=True,
+                                   receipt_id="rcpt-1")
+        self.assertEqual(state, privacy.UNCHECKED, detail)
+        self.assertIn("did not arrive whole", detail)
+        # A receipt that does not hold fails either, all the same.
+        for body_hash in (other, None):
+            client, server = self.client(upstream="failed")
+            self.assertEqual(self.check(client, server, body_hash=body_hash, altered=True,
+                                        receipt_id="rcpt-1")[0], privacy.FAILED)
+        client, server = self.client()
         # Bytes that match are verified, whatever it says of them.
         self.assertEqual(self.check(client, server, altered=True)[0], privacy.VERIFIED)
         # And owning up to a change excuses nothing else.

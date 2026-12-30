@@ -643,16 +643,20 @@ What you see:
   to 4.3.1 it read *Sent to attested TEE* whatever its reply showed.) Answers read
   *TEE · verified* - the attested key signed the record of the exact text that arrived -
   or *End-to-end encrypted*. *TEE · signed, text not
-  compared*, in amber, is a record the attested key signed whose text could not be
-  compared with the reply: nano-gpt rewrites one model's (`TEE/gemma-4-31b-it`), and a
-  reply cut short has no whole to compare. Since December 2026 nano-gpt also takes the
+  compared*, in amber, is a record the attested key signed whose text can not be
+  compared with the reply, because nano-gpt rewrites that model's
+  (`TEE/gemma-4-31b-it`). Since December 2026 nano-gpt also takes the
   price RedPill charged out of the replies of every model RedPill serves (`TEE/glm-5.3`
   among them), after they were signed. The app finds that price and puts it back: if the
   reply is then exactly the one signed, nothing else in it was changed, and it reads
   *verified*. The badge's tooltip says so, with the price. The price is worked out on your
-  computer, and nobody is asked for it. Where it cannot be found in time, the reply reads
-  *signed, text not compared*. (Up to 4.10.0 these replies read *check failed*, and the
-  model was attested again before every message.) *TEE · check failed*, in red, is a
+  computer, and nobody is asked for it. Where nano-gpt says it changed a reply and the
+  price cannot be found in a few seconds, or a reply was cut short and has no whole to
+  compare, it reads *TEE · reply not verified*: nothing then says that more was not
+  changed. (Up to 4.10.0 replies with their price taken out read *check failed*, and the
+  model was attested again before every message; up to 4.11.0 one whose price could not
+  be found, or that was cut short, read *signed, text not compared*.) *TEE · check
+  failed*, in red, is a
   record signed by another key or for other text, or a receipt that does not hold or
   that the gateway served at another time than this request; a
   reply no record could be read for, or one Chutes answered, which signs none, reads

@@ -58,6 +58,13 @@ class TheBarBetweenAnswersAndMessageBox(unittest.TestCase):
         GLib.timeout_add(ms, Gtk.main_quit)
         Gtk.main()
 
+    def _laid_out_at(self, window, height, tries=200):
+        """Until the message box is `height`: a busy machine takes its time over it."""
+        while window.prompt_box.get_allocated_height() != height and tries:
+            tries -= 1
+            self._settle(10)
+        self.assertEqual(window.prompt_box.get_allocated_height(), height)
+
     def _window(self, size=(800, 700)):
         window = ChatWindow(StubApp(self.config), "Test",
                             [{"role": "user", "content": "p", "display": "Question?"}])
@@ -119,7 +126,7 @@ class TheBarBetweenAnswersAndMessageBox(unittest.TestCase):
         window = self._window()
         shown = window.prompt_box.get_allocated_height()
         window.splitter.set_position(window.splitter.get_position() + shown - 260)
-        self._settle(50)                    # laid out, and well short of the save
+        self._laid_out_at(window, 260)      # which is well short of the save
         self.assertIsNotNone(window._prompt_height_timer)
         window.destroy()
         self.assertEqual(self._saved(), 260)
